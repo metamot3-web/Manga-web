@@ -303,11 +303,14 @@ async function viewManga(id) {
         const uid = chapterKey(ch);
         const langBadge = '<span class="badge ' + ch.lang + '">' + ch.lang.toUpperCase() + '</span>';
         const srcBadge = '<span class="badge src">MD</span>';
-        const pageInfo = ch.pages ? (ch.pages + ' hal') : 'MangaDex';
+        const isExt = !!ch.externalUrl;
+        const extBadge = isExt ? '<span class="badge ext">Eksternal</span>' : '';
+        const pageInfo = ch.pages ? (ch.pages + ' hal') : (isExt ? 'Buka situs resmi' : 'MangaDex');
+        const extEsc = isExt ? String(ch.externalUrl).replace(/'/g, "\\'") : '';
         return (
-          '<div class="chapter-item" onclick="openChapter(\'' + uid + '\',\'' + id + '\',\'' + ch.lang + '\',\'\')">' +
+          '<div class="chapter-item" onclick="openChapter(\'' + uid + '\',\'' + id + '\',\'' + ch.lang + '\',\'' + extEsc + '\')">' +
             '<div>' +
-              '<div class="no">Ch. ' + escHtml(ch.chapter) + (ch.title ? " - " + escHtml(ch.title) : "") + langBadge + srcBadge + '</div>' +
+              '<div class="no">Ch. ' + escHtml(ch.chapter) + (ch.title ? " - " + escHtml(ch.title) : "") + langBadge + srcBadge + extBadge + '</div>' +
               '<div class="small">' + escHtml(ch.group || "Scanlation") + ' - ' + pageInfo + '</div>' +
             '</div>' +
             '<span class="small">Baca</span>' +
@@ -352,7 +355,7 @@ function showChapterModal(list, currentUid, mangaId, lang) {
         const cur = uid === currentUid ? " current" : "";
         const badge = '<span class="badge ' + ch.lang + '">' + ch.lang.toUpperCase() + '</span>';
         return (
-          '<div class="chapter-item' + cur + '" data-uid="' + encodeURIComponent(uid) + '" data-lang="' + ch.lang + '">' +
+          '<div class="chapter-item' + cur + '" data-uid="' + encodeURIComponent(uid) + '" data-lang="' + ch.lang + '" data-ext="' + escHtml(ch.externalUrl || '') + '">' +
             '<div>' +
               '<div class="no">Ch. ' + escHtml(ch.chapter) + (ch.title ? " - " + escHtml(ch.title) : "") + badge + '</div>' +
               '<div class="small">' + escHtml(ch.group || "MangaDex") + ' - ' + (ch.pages ? ch.pages + ' hal' : 'MangaDex') + '</div>' +
@@ -369,8 +372,10 @@ function showChapterModal(list, currentUid, mangaId, lang) {
     el.onclick = () => {
       const uid = decodeURIComponent(el.dataset.uid);
       const lng = el.dataset.lang || lang;
+      const ext = el.dataset.ext || "";
       box.remove();
-      location.hash = "#read/" + encodeURIComponent(uid) + "?manga=" + mangaId + "&lang=" + lng;
+      if (ext) window.open(ext, "_blank");
+      else location.hash = "#read/" + encodeURIComponent(uid) + "?manga=" + mangaId + "&lang=" + lng;
     };
   });
 }

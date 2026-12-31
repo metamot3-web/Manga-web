@@ -211,3 +211,5 @@ body.reading-mode .bottom-nav, body.reading-mode .footer { display: none !import
   .detail-head img { width: 145px !important; height: 215px !important; }
   .detail-actions, .detail-quick { justify-content: center; }
 }
+
+.badge.ext { background: rgba(239,68,68,0.2); color: #ff8a8a; }

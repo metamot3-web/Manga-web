@@ -470,7 +470,7 @@ app.get("/api/manga/:id", async (req, res) => {
 app.get("/api/manga/:id/chapters", async (req, res) => {
   try {
     const id = req.params.id;
-    const cKey = "chapters:" + id;
+    const cKey = "chapters2:" + id;
     const cached = getCache(cKey);
     if (cached) return res.json({ status: true, data: cached });
 
@@ -512,13 +512,12 @@ app.get("/api/manga/:id/chapters", async (req, res) => {
         group: (grp && grp.attributes && grp.attributes.name) || "MangaDex",
         publishAt: (ch.attributes && ch.attributes.publishAt) || "",
         externalUrl: ext,
-        readable: !ext && pages > 0
+        readable: !ext.trim()
       };
     });
 
-    const readable = mapped.filter((c) => c.readable);
-    const idOnly = readable.filter((c) => c.lang === "id");
-    const enOnly = readable.filter((c) => c.lang === "en");
+    const idOnly = mapped.filter((c) => c.lang === "id");
+    const enOnly = mapped.filter((c) => c.lang === "en");
 
     const map = new Map();
     for (const ch of enOnly) {
@@ -539,7 +538,7 @@ app.get("/api/manga/:id/chapters", async (req, res) => {
       chapters: complete,
       idChapters: idOnly,
       enChapters: enOnly,
-      sources: { mangadex: readable.length, comick: 0, mangasee: 0 },
+      sources: { mangadex: mapped.length, comick: 0, mangasee: 0 },
       rawTotal: mapped.length
     };
     setCache(cKey, payload);
