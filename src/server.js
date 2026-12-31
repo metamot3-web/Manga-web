@@ -174,50 +174,56 @@ app.get("/api/manga/:id", async (req, res) => {
 app.get("/api/manga/:id/chapters", async (req, res) => {
   try {
     const id = req.params.id;
-    const cKey = "chapters:" + id;
+    const cKey = "chapters3:" + id;
     const cached = getCache(cKey);
     if (cached) return res.json({ status: true, data: cached });
 
     const item = await agg.mdGetManga(id).catch(() => null);
-    const mdChapters = await agg.mdGetChapters(id).catch(() => []);
+    const mdRaw = await agg.mdGetChapters(id).catch(() => []);
 
     let titles = [];
     if (item) {
       titles = getAllTitles(item);
       titles.unshift(pickTitle(item.attributes && item.attributes.title));
     }
+    titles = Array.from(new Set(titles.filter(Boolean)));
 
     let ckChapters = [];
     let msChapters = [];
+    let ckHit = null, msHit = null;
 
-    if (titles.length) {
-      let ckHit = null, msHit = null;
-      for (const t of titles.slice(0, 3)) {
-        if (!ckHit) ckHit = await agg.ckSearch(t).catch(() => null);
-        if (!msHit) msHit = await agg.msSearch(t).catch(() => null);
-        if (ckHit && msHit) break;
-      }
-      const tasks = [];
-      if (ckHit && ckHit.hid) tasks.push(agg.ckGetChapters(ckHit.hid).then((x) => { ckChapters = x; }).catch(() => {}));
-      if (msHit && msHit.slug) tasks.push(agg.msGetChapters(msHit.slug).then((x) => { msChapters = x; }).catch(() => {}));
-      await Promise.all(tasks);
+    for (const t of titles.slice(0, 8)) {
+      if (!ckHit) ckHit = await agg.ckSearch(t).catch(() => null);
+      if (!msHit) msHit = await agg.msSearch(t).catch(() => null);
+      if (ckHit && msHit) break;
     }
 
-    const merged = agg.mergeChapters([mdChapters, ckChapters, msChapters]);
-    const clean = (arr) => arr.filter((c) => c && c.readable !== false && !c.externalUrl);
-    const idOnly = clean(merged.filter((c) => c.lang === "id"));
-    const enOnly = clean(merged.filter((c) => c.lang === "en"));
-    const complete = clean(agg.buildCompleteView(idOnly, enOnly));
+    const tasks = [];
+    if (ckHit && ckHit.hid) tasks.push(agg.ckGetChapters(ckHit.hid).then((x) => { ckChapters = x; }).catch(() => {}));
+    if (msHit && msHit.slug) tasks.push(agg.msGetChapters(msHit.slug).then((x) => { msChapters = x; }).catch(() => {}));
+    await Promise.all(tasks);
+
+    const merged = agg.mergeChapters([mdRaw, ckChapters, msChapters]);
+    const isReadable = (c) => c && !c.externalUrl && c.readable !== false;
+    const readableAll = merged.filter(isReadable);
+    const externalOnly = merged.filter((c) => c && !isReadable(c));
+    const finalChapters = readableAll.length ? readableAll : externalOnly;
+
+    const idOnly = finalChapters.filter((c) => c.lang === "id");
+    const enOnly = finalChapters.filter((c) => c.lang === "en");
+    const complete = agg.buildCompleteView(idOnly, enOnly);
 
     const payload = {
       chapters: complete,
       idChapters: idOnly,
       enChapters: enOnly,
       sources: {
-        mangadex: mdChapters.length,
-        comick: ckChapters.length,
-        mangasee: msChapters.length
-      }
+        mangadex: mdRaw.filter(isReadable).length,
+        comick: ckChapters.filter(isReadable).length,
+        mangasee: msChapters.filter(isReadable).length
+      },
+      ckTitle: ckHit ? ckHit.title : null,
+      msTitle: msHit ? msHit.title : null
     };
 
     setCache(cKey, payload);

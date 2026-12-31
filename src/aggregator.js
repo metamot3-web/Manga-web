@@ -1,6 +1,6 @@
-const UA = "KomikuNesia-Aggregator/4.0 (https://github.com/metamot3-web/Manga-web)";
+const UA = "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0 Mobile Safari/537.36";
 
-async function fetchWithTimeout(url, options = {}, ms = 6000) {
+async function fetchWithTimeout(url, options = {}, ms = 7000) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), ms);
   try {
@@ -10,20 +10,17 @@ async function fetchWithTimeout(url, options = {}, ms = 6000) {
   }
 }
 
-async function fetchJson(url, ms = 6000) {
+async function fetchJson(url, headers = {}, ms = 7000) {
   const res = await fetchWithTimeout(url, {
-    headers: { "User-Agent": UA, "Accept": "application/json" }
+    headers: Object.assign({ "User-Agent": UA, "Accept": "application/json, text/plain, */*" }, headers)
   }, ms);
   if (!res.ok) throw new Error("HTTP " + res.status);
   return res.json();
 }
 
-async function fetchText(url, ms = 6000) {
+async function fetchText(url, headers = {}, ms = 7000) {
   const res = await fetchWithTimeout(url, {
-    headers: {
-      "User-Agent": "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36",
-      "Accept": "text/html,application/xhtml+xml"
-    }
+    headers: Object.assign({ "User-Agent": UA, "Accept": "text/html,application/xhtml+xml" }, headers)
   }, ms);
   if (!res.ok) throw new Error("HTTP " + res.status);
   return res.text();
@@ -59,7 +56,7 @@ function parseChapterNumber(val) {
   return m ? parseFloat(m[1]) : NaN;
 }
 
-// ---------- 1. MANGADEX ----------
+// 1. MANGADEX
 const MD_API = "https://api.mangadex.org";
 
 async function mdGetManga(id) {
@@ -129,13 +126,27 @@ async function mdGetPages(chapterId) {
   }));
 }
 
-// ---------- 2. COMICK ----------
-const CK_API = "https://api.comick.io";
+// 2. COMICK (multi-domain fallback)
+const CK_HOSTS = ["https://api.comick.io", "https://api.comick.fun", "https://api.comick.app"];
+
+async function ckFetch(path) {
+  let lastErr;
+  for (const host of CK_HOSTS) {
+    try {
+      return await fetchJson(host + path, {
+        "Referer": "https://comick.io/",
+        "Origin": "https://comick.io"
+      }, 6000);
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  throw lastErr || new Error("Comick gagal");
+}
 
 async function ckSearch(title) {
   try {
-    const url = CK_API + "/v1.0/search?q=" + encodeURIComponent(title) + "&limit=5";
-    const json = await fetchJson(url, 5000);
+    const json = await ckFetch("/v1.0/search?q=" + encodeURIComponent(title) + "&limit=8");
     const arr = Array.isArray(json) ? json : (json.data || []);
     if (!arr.length) return null;
     let best = null;
@@ -145,7 +156,7 @@ async function ckSearch(title) {
       const sc = titleScore(title, t);
       if (sc > bestScore) { bestScore = sc; best = item; }
     }
-    if (!best || bestScore < 25) return null;
+    if (!best || bestScore < 20) return null;
     return { hid: best.hid, slug: best.slug, title: best.title || title };
   } catch {
     return null;
@@ -156,10 +167,9 @@ async function ckGetChapters(hid) {
   if (!hid) return [];
   let all = [];
   for (const lang of ["id", "en"]) {
-    for (let page = 1; page <= 10; page++) {
+    for (let page = 1; page <= 6; page++) {
       try {
-        const url = CK_API + "/comic/" + hid + "/chapters?lang=" + lang + "&limit=100&page=" + page;
-        const json = await fetchJson(url, 5000);
+        const json = await ckFetch("/comic/" + hid + "/chapters?lang=" + lang + "&limit=100&page=" + page);
         const arr = Array.isArray(json) ? json : (json.chapters || json.data || []);
         if (!arr.length) break;
         all = all.concat(arr);
@@ -192,7 +202,7 @@ async function ckGetChapters(hid) {
 }
 
 async function ckGetPages(chapterId) {
-  const json = await fetchJson(CK_API + "/chapter/" + chapterId, 6000);
+  const json = await ckFetch("/chapter/" + chapterId);
   const ch = json.chapter || json;
   const imgs = ch.md_images || json.md_images || [];
   if (!Array.isArray(imgs) || !imgs.length) throw new Error("Halaman Comick tidak tersedia");
@@ -203,13 +213,26 @@ async function ckGetPages(chapterId) {
   });
 }
 
-// ---------- 3. MANGASEE / MANGA4LIFE ----------
-const MS_BASE = "https://manga4life.com";
+// 3. MANGASEE (manga4life + mangasee123 mirror)
+const MS_HOSTS = ["https://manga4life.com", "https://mangasee123.com"];
+
+async function msFetch(path, type = "json") {
+  let lastErr;
+  for (const host of MS_HOSTS) {
+    try {
+      const headers = { "Referer": host + "/" };
+      if (type === "json") return await fetchJson(host + path, headers, 6000);
+      return await fetchText(host + path, headers, 6000);
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  throw lastErr || new Error("MangaSee gagal");
+}
 
 async function msSearch(title) {
   try {
-    const url = MS_BASE + "/_search.php?q=" + encodeURIComponent(title);
-    const json = await fetchJson(url, 5000);
+    const json = await msFetch("/_search.php?q=" + encodeURIComponent(title), "json");
     const arr = Array.isArray(json) ? json : [];
     if (!arr.length) return null;
     let best = null;
@@ -219,7 +242,7 @@ async function msSearch(title) {
       const sc = titleScore(title, t);
       if (sc > bestScore) { bestScore = sc; best = item; }
     }
-    if (!best || bestScore < 25) return null;
+    if (!best || bestScore < 20) return null;
     return { slug: best.i, title: best.s || title };
   } catch {
     return null;
@@ -229,7 +252,7 @@ async function msSearch(title) {
 async function msGetChapters(slug) {
   if (!slug) return [];
   try {
-    const html = await fetchText(MS_BASE + "/manga/" + slug, 6000);
+    const html = await msFetch("/manga/" + slug, "text");
     const m = html.match(/vm\.Chapters\s*=\s*(\[[\s\S]*?\]);/);
     if (!m) return [];
     const arr = JSON.parse(m[1]);
@@ -255,7 +278,7 @@ async function msGetChapters(slug) {
 async function msGetPages(compositeId) {
   const [slug, chStr] = String(compositeId).split("|");
   if (!slug || !chStr) throw new Error("ID MangaSee tidak valid");
-  const html = await fetchText(MS_BASE + "/manga/" + slug + "/" + chStr, 6000);
+  const html = await msFetch("/manga/" + slug + "/" + chStr, "text");
   const m = html.match(/vm\.CurChapter\s*=\s*\{([\s\S]*?)\};/);
   if (!m) throw new Error("Halaman MangaSee tidak ditemukan");
   const dirMatch = m[1].match(/Directory\s*:\s*["']([^"']+)["']/);
@@ -275,18 +298,15 @@ async function msGetPages(compositeId) {
   return pages;
 }
 
-// ---------- MERGE / DEDUPLIKASI ----------
 function mergeChapters(lists) {
   const map = new Map();
-
   const rank = (ch) => {
     if (ch.source === "mangadex" && ch.readable) return 40;
-    if (ch.source === "comick" && ch.readable) return 30;
-    if (ch.source === "mangasee" && ch.readable) return 20;
+    if (ch.source === "comick" && ch.readable) return 35;
+    if (ch.source === "mangasee" && ch.readable) return 25;
     if (ch.source === "mangadex" && ch.externalUrl) return 10;
     return 5;
   };
-
   for (const list of lists) {
     if (!Array.isArray(list)) continue;
     for (const ch of list) {
@@ -299,7 +319,6 @@ function mergeChapters(lists) {
       }
     }
   }
-
   const out = Array.from(map.values());
   out.sort((a, b) => {
     const na = parseChapterNumber(a.chapter);
@@ -310,7 +329,6 @@ function mergeChapters(lists) {
   return out;
 }
 
-// Lengkapi chapter ID yang bolong dengan EN agar tidak loncat
 function buildCompleteView(idList, enList) {
   const map = new Map();
   for (const ch of enList) {
@@ -321,7 +339,7 @@ function buildCompleteView(idList, enList) {
   for (const ch of idList) {
     const num = parseChapterNumber(ch.chapter);
     const key = isNaN(num) ? String(ch.chapter) : String(num);
-    map.set(key, ch); // ID menimpa EN untuk nomor chapter yang sama
+    map.set(key, ch);
   }
   const out = Array.from(map.values());
   out.sort((a, b) => {

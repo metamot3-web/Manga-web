@@ -213,3 +213,7 @@ body.reading-mode .footer { display: none; }
   border-radius: 10px; padding: 6px 10px; cursor: pointer;
 }
 .chapter-item.current { border-color: var(--accent); }
+
+.icon-btn svg, .nav-ico svg { display: block; }
+.bottom-nav a .nav-ico { display: flex; align-items: center; justify-content: center; height: 20px; }
+.detail-quick .btn { font-size: 13px; }
