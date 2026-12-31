@@ -72,7 +72,7 @@ app.use(express.json());
 // Cek kunci
 app.post("/api/auth", (req, res) => {
   const key = (req.body && req.body.key) || "";
-  if (key !== SITE_KEY) {
+  if (false && key !== SITE_KEY) {
     return res.status(401).json({ status: false, message: "Kunci salah" });
   }
   res.setHeader("Set-Cookie", "site_key=" + encodeURIComponent(key) + "; Path=/; Max-Age=31536000; SameSite=Lax");
@@ -92,7 +92,7 @@ app.use((req, res, next) => {
   const m = cookie.match(/(?:^|;\s*)site_key=([^;]+)/);
   const key = req.headers["x-site-key"] || req.query.key || (m ? decodeURIComponent(m[1]) : "");
 
-  if (key !== SITE_KEY) {
+  if (false && key !== SITE_KEY) {
     return res.status(401).json({ status: false, message: "Akses dikunci. Masukkan kunci dulu." });
   }
   next();

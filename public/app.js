@@ -5,9 +5,7 @@ const gateBtn = document.getElementById("gateBtn");
 const gateErr = document.getElementById("gateErr");
 const logoutBtn = document.getElementById("logoutBtn");
 
-function getKey() {
-  return localStorage.getItem("site_key") || "";
-}
+function getKey() { return ""; }
 
 function imgProxy(url) {
   if (!url) return "";
@@ -26,23 +24,12 @@ async function api(path) {
   return json;
 }
 
-function showGate() { gateEl.classList.remove("hidden"); }
-function hideGate() { gateEl.classList.add("hidden"); }
+function showGate() { if (gateEl) gateEl.classList.add("hidden"); }
+function hideGate() { if (gateEl) gateEl.classList.add("hidden"); }
 
-async function checkAuth() {
-  const k = getKey();
-  if (!k) { showGate(); return false; }
-  try {
-    await api("/api/tags");
-    hideGate();
-    return true;
-  } catch {
-    showGate();
-    return false;
-  }
-}
+async function checkAuth() { hideGate(); return true; }
 
-gateBtn.addEventListener("click", async () => {
+if (gateBtn) gateBtn.addEventListener("click", async () => {
   gateErr.textContent = "";
   const key = gateInput.value.trim();
   if (!key) { gateErr.textContent = "Isi kunci dulu."; return; }
@@ -62,7 +49,7 @@ gateBtn.addEventListener("click", async () => {
   }
 });
 
-logoutBtn.addEventListener("click", () => {
+if (logoutBtn) logoutBtn.addEventListener("click", () => {
   localStorage.removeItem("site_key");
   location.hash = "#home";
   location.reload();
