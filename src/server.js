@@ -58,7 +58,7 @@ function authPage(req, res, next) {
     if (isAuthed(req)) return next();
     res.set("X-Robots-Tag", "noindex, nofollow");
     if (p === "/") res.set("Cache-Control", "private, no-store");
-    return res.redirect("/gate.html");
+    return res.sendFile(path.join(__dirname, "..", "public", "gate.html"));
   }
   next();
 }
@@ -200,7 +200,12 @@ app.get("/api/img", async (req, res) => {
     }
     // Resize aman: buffer penuh dulu (batas 8MB di atas), tanpa upscale, JPEG q70.
     const buf = Buffer.from(await upstream.arrayBuffer());
-    const out = buf;
+    const sharp = require("sharp");
+    const out = await sharp(buf, { failOn: "none" })
+      .rotate()
+      .resize({ width: w, withoutEnlargement: true, fit: "inside" })
+      .jpeg({ quality: 70, mozjpeg: true })
+      .toBuffer();
     res.set("Content-Type", "image/jpeg");
     res.set("Content-Length", String(out.length));
     return res.send(out);
@@ -241,7 +246,15 @@ app.get("/api/manga/detail/:slug", wrap((req) => scraper.detailManga(cleanSlug(r
 
 app.get("/api/chapter/:slug", wrap((req) => scraper.chapterDetail(cleanSlug(req.params.slug)), CACHE_CHAPTER));
 
-// express.static dinonaktifkan untuk Workers (ditangani Cloudflare Assets)
+app.use(express.static(path.join(__dirname, "..", "public"), {
+  setHeaders(res, filePath) {
+    // HTML: revalidasi tiap request; aset hash-less (app.js) dijamin segar via SW VERSION
+    if (filePath.endsWith(".html")) {
+      res.set("Cache-Control", "public, max-age=0, s-maxage=60, stale-while-revalidate=86400");
+      res.set("X-Robots-Tag", "noindex, nofollow"); // situs pribadi: jangan diindeks
+    }
+  },
+}));
 
 app.post("/api/login", (req, res) => {
   const key = String((req.body && req.body.key) || "");
