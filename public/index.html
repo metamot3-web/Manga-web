@@ -4,39 +4,34 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#ff6b35" />
-  <title>KomikuNesia — MangaDex Reader (Tanpa Iklan)</title>
+  <title>KomikuNesia — Baca Komik Gratis Tanpa Iklan</title>
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
   <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
-  <div id="gate" class="gate hidden">
-    <div class="gate-box">
-      <h1>KomikuNesia</h1>
-      <p>Masukkan kunci akses untuk mulai membaca.</p>
-      <input id="gateInput" type="password" placeholder="Kunci akses..." autocomplete="off" />
-      <button id="gateBtn" class="btn">Masuk</button>
-      <p id="gateErr" class="err"></p>
-    </div>
-  </div>
-
   <header class="topbar">
     <div class="brand" onclick="location.hash='#home'">
       <span class="logo">Komiku</span><span class="accent">Nesia</span>
     </div>
-    <nav class="nav">
-      <a href="#home">Home</a>
-      <a href="#explore">Jelajah</a>
-      <a href="#library">Favorit</a>
-      
-    </nav>
+    <div class="top-actions">
+      <a href="#explore" class="icon-btn" title="Jelajah">🔍</a>
+      <a href="#library" class="icon-btn" title="Favorit & Riwayat">⭐</a>
+    </div>
   </header>
 
   <main id="app"></main>
 
+  <nav class="bottom-nav">
+    <a href="#home" data-nav="home"><span>🏠</span><small>Home</small></a>
+    <a href="#explore" data-nav="explore"><span>🧭</span><small>Jelajah</small></a>
+    <a href="#library" data-nav="library"><span>⭐</span><small>Favorit</small></a>
+    <a href="#history" data-nav="history"><span>🕘</span><small>Riwayat</small></a>
+  </nav>
+
   <footer class="footer">
-    <p>Sumber data resmi: <a href="https://mangadex.org" target="_blank" rel="noopener">MangaDex API</a> • Tanpa Iklan • Sesuai AUP MangaDex</p>
-    <p>PWA hemat data untuk HP kentang.</p>
+    <p>Sumber data: <strong>MangaDex</strong> • <strong>Comick</strong> • <strong>MangaSee</strong></p>
+    <p>Tanpa Iklan • Sesuai AUP MangaDex • Semua kredit milik scanlation & penerbit aslinya.</p>
   </footer>
 
   <script src="/app.js"></script>
