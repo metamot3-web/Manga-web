@@ -171,6 +171,17 @@ async function viewManga(id) {
     const isFav = getFavs().some((f) => f.id === m.id);
     const lastRead = getLastRead(m.id);
 
+    const quickList = (payload.chapters || []).filter((c) => c && !c.externalUrl);
+    const byNum = quickList.slice().sort((a, b) => parseFloat(a.chapter) - parseFloat(b.chapter));
+    const firstCh = byNum[0] || null;
+    const lastCh = byNum[byNum.length - 1] || null;
+    const qBtn = (ch, label) => {
+      if (!ch) return "";
+      const uid = chapterKey(ch);
+      return '<button class="btn block" onclick="openChapter(\'' + uid + '\',\'' + id + '\',\'' + ch.lang + '\',\'\')">' + label + ' Ch. ' + escHtml(ch.chapter) + '</button>';
+    };
+    const quickHtml = qBtn(firstCh, "▶ Baca") + qBtn(lastCh, "⏭ Terakhir");
+
     appEl.innerHTML =
       '<div class="detail-head">' +
         '<img loading="lazy" src="' + imgProxy(m.cover) + '" alt="' + escHtml(m.title) + '" />' +
@@ -184,6 +195,7 @@ async function viewManga(id) {
             (lastRead ? '<button class="btn" onclick="openChapter(\'' + lastRead.chapterUid + '\',\'' + id + '\',\'' + lastRead.lang + '\',\'\')">▶ Lanjut Ch ' + escHtml(lastRead.chapterNum) + '</button>' : '') +
             '<button class="btn secondary" id="favBtn">' + (isFav ? "★ Hapus Favorit" : "☆ Favorit") + '</button>' +
           '</div>' +
+          '<div class="detail-quick">' + quickHtml + '</div>' +
         '</div>' +
       '</div>' +
       '<div class="meta" style="margin-bottom:8px">Sumber aktif: MangaDex (' + payload.sources.mangadex + ') • Comick (' + payload.sources.comick + ') • MangaSee (' + payload.sources.mangasee + ')</div>' +
@@ -207,10 +219,10 @@ async function viewManga(id) {
         const langBadge = '<span class="badge ' + ch.lang + '">' + ch.lang.toUpperCase() + '</span>';
         const srcName = ch.source === "mangadex" ? "MD" : (ch.source === "comick" ? "CK" : "MS");
         const srcBadge = '<span class="badge src">' + srcName + '</span>';
-        const extBadge = ch.externalUrl ? '<span class="badge ext">Eksternal</span>' : '';
-        const isExt = !!ch.externalUrl;
-        const pageInfo = ch.pages ? (ch.pages + ' hal') : (isExt ? 'Buka situs resmi' : 'Multi-sumber');
-        const extEsc = isExt ? String(ch.externalUrl).replace(/'/g, "\\'") : "";
+        const extBadge = '';
+        const isExt = false;
+        const pageInfo = ch.pages ? (ch.pages + ' hal') : 'Multi-sumber';
+        const extEsc = "";
         return (
           '<div class="chapter-item" onclick="openChapter(\'' + uid + '\',\'' + id + '\',\'' + ch.lang + '\',\'' + extEsc + '\')">' +
             '<div>' +
@@ -239,7 +251,48 @@ async function viewManga(id) {
   }
 }
 
+
+function showChapterModal(list, currentUid, mangaId, lang) {
+  const old = document.getElementById("chapterModal");
+  if (old) old.remove();
+  const box = document.createElement("div");
+  box.id = "chapterModal";
+  box.className = "modal-backdrop";
+  box.onclick = (e) => { if (e.target === box) box.remove(); };
+  box.innerHTML =
+    '<div class="modal-sheet" onclick="event.stopPropagation()">' +
+      '<div class="modal-head">' +
+        '<h3>Daftar Chapter</h3>' +
+        '<button class="modal-close" onclick="document.getElementById(\'chapterModal\').remove()">Tutup ✕</button>' +
+      '</div>' +
+      list.map((ch) => {
+        const uid = chapterKey(ch);
+        const cur = uid === currentUid ? " current" : "";
+        const badge = '<span class="badge ' + ch.lang + '">' + ch.lang.toUpperCase() + '</span>';
+        return (
+          '<div class="chapter-item' + cur + '" data-uid="' + encodeURIComponent(uid) + '" data-lang="' + ch.lang + '">' +
+            '<div>' +
+              '<div class="no">Ch. ' + escHtml(ch.chapter) + (ch.title ? " - " + escHtml(ch.title) : "") + badge + '</div>' +
+              '<div class="small">' + escHtml(ch.group || "Scanlation") + ' • ' + (ch.pages ? ch.pages + ' hal' : 'Multi-sumber') + '</div>' +
+            '</div>' +
+            '<span class="small">' + (cur ? 'Sedang dibaca' : 'Baca »') + '</span>' +
+          '</div>'
+        );
+      }).join("") +
+    '</div>';
+  document.body.appendChild(box);
+  box.querySelectorAll(".chapter-item").forEach((el) => {
+    el.onclick = () => {
+      const uid = decodeURIComponent(el.dataset.uid);
+      const lng = el.dataset.lang || lang;
+      box.remove();
+      location.hash = "#read/" + encodeURIComponent(uid) + "?manga=" + mangaId + "&lang=" + lng;
+    };
+  });
+}
+
 async function viewReader(chapterUid, params) {
+  document.body.classList.add("reading-mode");
   const mangaId = params.get("manga") || "";
   const lang = params.get("lang") || "id";
   loading("Memuat halaman chapter...");
@@ -261,7 +314,7 @@ async function viewReader(chapterUid, params) {
       if (mRes && mRes.data) mangaTitle = mRes.data.title;
     }
 
-    const readable = list.filter((c) => !c.externalUrl);
+    const readable = list.filter((c) => c && !c.externalUrl);
     const asc = readable.slice().reverse();
     const idx = asc.findIndex((c) => chapterKey(c) === chapterUid);
     const cur = idx >= 0 ? asc[idx] : null;
@@ -274,18 +327,16 @@ async function viewReader(chapterUid, params) {
         mangaTitle: mangaTitle || "Komik",
         chapterUid,
         chapterNum: (cur && cur.chapter) || "-",
-        lang
+        lang: (cur && cur.lang) || lang
       });
     }
 
     appEl.innerHTML =
       '<div class="reader-bar">' +
-        '<div><strong>Chapter ' + escHtml((cur && cur.chapter) || "-") + '</strong><div class="small">' + escHtml(mangaTitle || "") + '</div></div>' +
+        '<div><strong>Ch. ' + escHtml((cur && cur.chapter) || "-") + '</strong><div class="small">' + escHtml(mangaTitle || "") + '</div></div>' +
         '<div style="display:flex;gap:6px;flex-wrap:wrap">' +
           '<button class="btn secondary" onclick="location.hash=\'#manga/' + mangaId + '\'">Detail</button>' +
-          (prev ? '<button class="btn" onclick="location.hash=\'#read/' + encodeURIComponent(chapterKey(prev)) + '?manga=' + mangaId + '&lang=' + prev.lang + '\'">« Prev</button>' : '') +
           '<button class="btn secondary" id="saverBtn">' + (useSaver ? "Hemat" : "Normal") + '</button>' +
-          (next ? '<button class="btn" onclick="location.hash=\'#read/' + encodeURIComponent(chapterKey(next)) + '?manga=' + mangaId + '&lang=' + next.lang + '\'">Next »</button>' : '') +
         '</div>' +
       '</div>' +
       '<div class="pages">' +
@@ -293,13 +344,22 @@ async function viewReader(chapterUid, params) {
           const url = useSaver && p.saver ? p.saver : p.normal;
           return '<img loading="lazy" decoding="async" src="' + imgProxy(url) + '" alt="Halaman ' + (i + 1) + '" />';
         }).join("") +
+      '</div>' +
+      '<div class="reader-bottom">' +
+        '<button ' + (prev ? 'onclick="location.hash=\'#read/' + encodeURIComponent(chapterKey(prev)) + '?manga=' + mangaId + '&lang=' + prev.lang + '\'"' : 'disabled') + '>« Mundur</button>' +
+        '<button class="primary" id="chListBtn">☰ Daftar Ch</button>' +
+        '<button ' + (next ? 'onclick="location.hash=\'#read/' + encodeURIComponent(chapterKey(next)) + '?manga=' + mangaId + '&lang=' + next.lang + '\'"' : 'disabled') + '>Maju »</button>' +
       '</div>';
 
     document.getElementById("saverBtn").onclick = () => {
       localStorage.setItem("md_saver", useSaver ? "0" : "1");
       viewReader(chapterUid, params);
     };
+    document.getElementById("chListBtn").onclick = () => {
+      showChapterModal(asc.slice().reverse(), chapterUid, mangaId, lang);
+    };
   } catch (e) {
+    document.body.classList.remove("reading-mode");
     appEl.innerHTML = '<div class="empty"><p class="err">' + escHtml(e.message) + '</p>' +
       (mangaId ? '<button class="btn" onclick="location.hash=\'#manga/' + mangaId + '\'">Kembali ke Detail</button> ' : '') +
       '<button class="btn secondary" onclick="route()">Coba Lagi</button></div>';
@@ -347,6 +407,7 @@ function updateBottomNav() {
 }
 
 async function route() {
+  document.body.classList.remove("reading-mode");
   updateBottomNav();
   const hash = location.hash || "#home";
   const parts = hash.slice(1).split("?");

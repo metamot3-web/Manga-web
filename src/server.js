@@ -191,12 +191,12 @@ app.get("/api/manga/:id/chapters", async (req, res) => {
     let msChapters = [];
 
     if (titles.length) {
-      const mainTitle = titles[0];
-      const [ckHit, msHit] = await Promise.all([
-        agg.ckSearch(mainTitle),
-        agg.msSearch(mainTitle)
-      ]);
-
+      let ckHit = null, msHit = null;
+      for (const t of titles.slice(0, 3)) {
+        if (!ckHit) ckHit = await agg.ckSearch(t).catch(() => null);
+        if (!msHit) msHit = await agg.msSearch(t).catch(() => null);
+        if (ckHit && msHit) break;
+      }
       const tasks = [];
       if (ckHit && ckHit.hid) tasks.push(agg.ckGetChapters(ckHit.hid).then((x) => { ckChapters = x; }).catch(() => {}));
       if (msHit && msHit.slug) tasks.push(agg.msGetChapters(msHit.slug).then((x) => { msChapters = x; }).catch(() => {}));
@@ -204,9 +204,10 @@ app.get("/api/manga/:id/chapters", async (req, res) => {
     }
 
     const merged = agg.mergeChapters([mdChapters, ckChapters, msChapters]);
-    const idOnly = merged.filter((c) => c.lang === "id");
-    const enOnly = merged.filter((c) => c.lang === "en");
-    const complete = agg.buildCompleteView(idOnly, enOnly);
+    const clean = (arr) => arr.filter((c) => c && c.readable !== false && !c.externalUrl);
+    const idOnly = clean(merged.filter((c) => c.lang === "id"));
+    const enOnly = clean(merged.filter((c) => c.lang === "en"));
+    const complete = clean(agg.buildCompleteView(idOnly, enOnly));
 
     const payload = {
       chapters: complete,

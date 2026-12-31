@@ -86,7 +86,7 @@ async function mdGetChapters(id) {
   const limit = 100;
   let total = Infinity;
 
-  while (offset < total && offset < 400) {
+  while (offset < total && offset < 2000) {
     params.set("limit", String(limit));
     params.set("offset", String(offset));
     const json = await fetchJson(MD_API + "/manga/" + id + "/feed?" + params.toString());
@@ -156,7 +156,7 @@ async function ckGetChapters(hid) {
   if (!hid) return [];
   let all = [];
   for (const lang of ["id", "en"]) {
-    for (let page = 1; page <= 2; page++) {
+    for (let page = 1; page <= 10; page++) {
       try {
         const url = CK_API + "/comic/" + hid + "/chapters?lang=" + lang + "&limit=100&page=" + page;
         const json = await fetchJson(url, 5000);
