@@ -1,7 +1,7 @@
 {
   "name": "manga-web",
-  "version": "2.0.0",
-  "description": "PWA baca komik berbasis MangaDex API (tanpa iklan)",
+  "version": "5.0.0",
+  "description": "KomikuNesia - MangaDex Reader dengan Login & Sinkronisasi",
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js"
