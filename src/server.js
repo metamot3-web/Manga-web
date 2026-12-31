@@ -1,305 +1,326 @@
-const crypto = require("crypto");
-const path = require("path");
 const express = require("express");
-const scraper = require("./scraper");
+const path = require("path");
 
 const app = express();
 const PORT = process.env.PORT || 3000;
-
-// ---------- Cache via CDN (Vercel): memori lokal tidak dishare antar instance serverless ----------
-
-// TTL per jenis respons (detik). freshness dijamin CDN; stale-while-revalidate menutup jeda scraper.
-const CACHE_LIST = 600; // list, search, genre, detail: 10 menit
-const CACHE_CHAPTER = 3600; // chapter: 1 jam (isi halaman jarang berubah)
-
-// ---------- Kunci akses pribadi: situs terkunci sebelum dipakai penuh ----------
-// Kunci default "andrizre"; ganti via env SITE_KEY di Vercel agar tidak terpampang di repo publik.
-// Token cookie = SHA-256 stateless sehingga valid antar instance serverless tanpa sesi.
-
 const SITE_KEY = process.env.SITE_KEY || "andrizre";
-const AUTH_TOKEN = crypto.createHash("sha256").update(`kmn-auth:${SITE_KEY}`).digest("hex");
 
-function getCookie(req, name) {
-  const parts = String(req.headers.cookie || "").split(";");
-  for (const p of parts) {
-    const i = p.indexOf("=");
-    if (i === -1) continue;
-    if (p.slice(0, i).trim() === name) return decodeURIComponent(p.slice(i + 1).trim());
+const MD_API = "https://api.mangadex.org";
+const UA = "MangaWebReader/2.0 (https://github.com/metamot3-web/Manga-web)";
+
+const cache = new Map();
+const CACHE_TTL = 5 * 60 * 1000; // 5 menit
+
+function getCache(key) {
+  const item = cache.get(key);
+  if (!item) return null;
+  if (Date.now() - item.t > CACHE_TTL) {
+    cache.delete(key);
+    return null;
   }
-  return "";
+  return item.v;
 }
 
-function isAuthed(req) {
-  const v = getCookie(req, "kmn_auth");
-  if (!v || v.length !== AUTH_TOKEN.length) return false;
-  try {
-    return crypto.timingSafeEqual(Buffer.from(v), Buffer.from(AUTH_TOKEN));
-  } catch (_) {
-    return false;
-  }
+function setCache(key, val) {
+  if (cache.size > 300) cache.clear();
+  cache.set(key, { v: val, t: Date.now() });
 }
 
-// API selain login/logout: 401 bila cookie kunci tidak cocok
-function authApi(req, res, next) {
-  if (req.path === "/api/login" || req.path === "/api/logout") return next();
-  if (req.path === "/api" || req.path.startsWith("/api/")) {
-    if (!isAuthed(req)) return res.status(401).json({ status: false, message: "Butuh kunci akses", code: "NEED_KEY" });
+async function mdFetch(url) {
+  const res = await fetch(url, {
+    headers: {
+      "User-Agent": UA,
+      "Accept": "application/json",
+    },
+  });
+  if (!res.ok) {
+    throw new Error(`MangaDex HTTP ${res.status}`);
   }
-  next();
+  return res.json();
 }
 
-// Halaman HTML selain gate: sajikan gate.html bila belum buka kunci
-// Termasuk "/" yang oleh express.static dipetakan ke index.html — tangani eksplisit di sini.
-function authPage(req, res, next) {
-  if (req.method !== "GET") return next();
-  const p = req.path;
-  if (p === "/gate.html") return next();
-  if (p === "/" || p.endsWith(".html")) {
-    if (isAuthed(req)) return next();
-    res.set("X-Robots-Tag", "noindex, nofollow");
-    if (p === "/") res.set("Cache-Control", "private, no-store");
-    return res.sendFile(path.join(__dirname, "..", "public", "gate.html"));
-  }
-  next();
+function pickTitle(titles = {}) {
+  return (
+    titles.id ||
+    titles.en ||
+    titles["ja-ro"] ||
+    Object.values(titles)[0] ||
+    "Tanpa Judul"
+  );
 }
 
-// ---------- Rate-limit best-effort per instance (60 req/menit per IP untuk /api) ----------
-// Batas global antar instance diatur di dashboard Vercel; ini hanya penahan burst lokal.
-
-app.set("trust proxy", 1);
-app.use(express.json());
-
-const RL_WINDOW = 60 * 1000;
-const RL_MAX = 60;
-const rl = new Map();
-
-function rateLimit(req, res, next) {
-  if (!(req.path === "/api" || req.path.startsWith("/api/"))) return next();
-  const ip = req.ip || req.socket.remoteAddress || "?";
-  const now = Date.now();
-  let st = rl.get(ip);
-  if (!st || now > st.reset) st = { count: 0, reset: now + RL_WINDOW };
-  st.count += 1;
-  rl.set(ip, st);
-  if (st.count > RL_MAX) {
-    res.set("Retry-After", Math.ceil((st.reset - now) / 1000));
-    return res.status(429).json({ status: false, message: "Terlalu banyak permintaan, coba lagi sebentar." });
-  }
-  if (rl.size > 2000) rl.delete(rl.keys().next().value);
-  next();
+function pickDesc(descs = {}) {
+  return descs.id || descs.en || Object.values(descs)[0] || "";
 }
 
-app.use(rateLimit);
-app.use(authApi);
-app.use(authPage);
+function shapeManga(item) {
+  const coverRel = (item.relationships || []).find((r) => r.type === "cover_art");
+  const authorRel = (item.relationships || []).find((r) => r.type === "author");
+  const fileName = coverRel?.attributes?.fileName;
+  const cover = fileName
+    ? `https://uploads.mangadex.org/covers/${item.id}/${fileName}.256.jpg`
+    : "";
 
-// ---------- Wrapper handler scraper: cache di CDN, bukan memori lokal ----------
-
-function wrap(fn, ttl = CACHE_LIST) {
-  return async (req, res) => {
-    const key = `${req.method} ${req.originalUrl}`;
-    try {
-      const data = await fn(req);
-      if (ttl > 0) res.set("Cache-Control", `private, s-maxage=${ttl}, stale-while-revalidate=${ttl * 6}`);
-      else res.set("Cache-Control", "private, no-store");
-      res.json(data);
-    } catch (err) {
-      console.error(`[${new Date().toISOString()}] ${key}:`, err.message);
-      res
-        .status(502)
-        .json({ status: false, message: "Gagal mengambil data dari sumber" });
-    }
+  return {
+    id: item.id,
+    title: pickTitle(item.attributes?.title),
+    description: pickDesc(item.attributes?.description),
+    status: item.attributes?.status || "unknown",
+    year: item.attributes?.year || null,
+    author: authorRel?.attributes?.name || "",
+    cover,
+    tags: (item.attributes?.tags || []).map((t) => ({
+      id: t.id,
+      name: t.attributes?.name?.en || Object.values(t.attributes?.name || {})[0] || "",
+    })),
   };
 }
 
-// ---------- Normalisasi param ----------
+// Gate key opsional (default: andrizre)
+app.use((req, res, next) => {
+  const publicPaths = ["/", "/index.html", "/style.css", "/app.js", "/sw.js", "/manifest.webmanifest", "/icon.svg"];
+  if (publicPaths.includes(req.path)) return next();
+  if (req.path === "/api/auth" || req.path === "/api/health") return next();
 
-function safeDecode(raw) {
-  try {
-    return decodeURIComponent(raw);
-  } catch (_) {
-    return String(raw || "");
-  }
-}
+  const cookie = req.headers.cookie || "";
+  const m = cookie.match(/(?:^|;\s*)site_key=([^;]+)/);
+  const key = req.headers["x-site-key"] || req.query.key || (m ? decodeURIComponent(m[1]) : "");
 
-function cleanSlug(raw) {
-  return safeDecode(String(raw || "")).replace(/^\/+|\/+$/g, "");
-}
-
-function cleanPage(raw) {
-  const n = parseInt(String(raw || "1"), 10);
-  return Number.isFinite(n) && n >= 1 ? n : 1;
-}
-
-function cleanOrderby(raw) {
-  const v = String(raw || "modified").toLowerCase();
-  return ["modified", "popular", "date"].includes(v) ? v : "modified";
-}
-
-function mangaListShape(data) {
-  return { status: true, message: "success", manga_list: data };
-}
-
-// ---------- Rute API (kontrak manga-api v2) ----------
-
-app.get("/api/manga/page/:pagenumber", wrap((req) =>
-  scraper
-    .fetchList({ tipe: "manga", orderby: cleanOrderby(req.query.orderby), page: cleanPage(req.params.pagenumber) })
-    .then(mangaListShape)
-));
-
-app.get("/api/manga/popular/:pagenumber", wrap((req) =>
-  scraper
-    .fetchList({ tipe: "manga", orderby: "popular", page: cleanPage(req.params.pagenumber) })
-    .then(mangaListShape)
-));
-
-app.get("/api/manhwa/:pagenumber", wrap((req) =>
-  scraper
-    .fetchList({ tipe: "manhwa", orderby: cleanOrderby(req.query.orderby), page: cleanPage(req.params.pagenumber) })
-    .then(mangaListShape)
-));
-
-// ---------- Proxy gambar (kurangi hotlink langsung + blokir referrer) ----------
-
-function imgHostAllowed(hostname) {
-  const h = String(hostname || "").toLowerCase();
-  return h === "komiku.org" || h === "komiku.to" || h.endsWith(".komiku.org") || h.endsWith(".komiku.to");
-}
-
-app.get("/api/img", async (req, res) => {
-  const raw = String(req.query.u || "");
-  // Lebar target opsional: thumb grid pakai &w=400, halaman reader &w=800.
-  // Tanpa w = passthrough apa adanya (kompatibel URL lama + SW lama).
-  const w = Math.min(1200, Math.max(0, parseInt(String(req.query.w || "0"), 10) || 0));
-  let target;
-  try {
-    target = new URL(raw);
-  } catch (_) {
-    return res.status(400).json({ status: false, message: "URL gambar tidak valid" });
-  }
-  if (target.protocol !== "https:" || !imgHostAllowed(target.hostname)) {
-    return res.status(403).json({ status: false, message: "Host gambar tidak diizinkan" });
-  }
-  try {
-    const upstream = await fetch(target.toString(), {
-      headers: { "User-Agent": "Mozilla/5.0", Referer: "https://komiku.org/" },
-      signal: AbortSignal.timeout(15000),
-    });
-    if (!upstream.ok || !upstream.body) throw new Error(`HTTP ${upstream.status}`);
-    const ct = upstream.headers.get("content-type") || "image/jpeg";
-    if (!ct.startsWith("image/")) throw new Error("bukan gambar");
-    const len = upstream.headers.get("content-length");
-    if (len && Number(len) > 8 * 1024 * 1024) throw new Error("gambar terlalu besar");
-    res.set("Cache-Control", "public, max-age=86400, s-maxage=86400, stale-while-revalidate=604800");
-    if (!w) {
-      res.set("Content-Type", ct);
-      const nodeStream = require("stream").Readable.fromWeb(upstream.body);
-      nodeStream.on("error", () => { if (!res.headersSent) res.status(502).json({ status: false, message: "Gagal memuat gambar" }); else res.end(); });
-      return nodeStream.pipe(res);
-    }
-    // Resize aman: buffer penuh dulu (batas 8MB di atas), tanpa upscale, JPEG q70.
-    const buf = Buffer.from(await upstream.arrayBuffer());
-    const sharp = require("sharp");
-    const out = await sharp(buf, { failOn: "none" })
-      .rotate()
-      .resize({ width: w, withoutEnlargement: true, fit: "inside" })
-      .jpeg({ quality: 70, mozjpeg: true })
-      .toBuffer();
-    res.set("Content-Type", "image/jpeg");
-    res.set("Content-Length", String(out.length));
-    return res.send(out);
-  } catch (err) {
-    if (!res.headersSent) res.status(502).json({ status: false, message: "Gagal memuat gambar" });
-  }
-});
-
-app.get("/api/manhua/:pagenumber", wrap((req) =>
-  scraper
-    .fetchList({ tipe: "manhua", orderby: cleanOrderby(req.query.orderby), page: cleanPage(req.params.pagenumber) })
-    .then(mangaListShape)
-));
-
-app.get("/api/genres/:slug/:pagenumber", wrap((req) =>
-  scraper
-    .fetchList({
-      tipe: ["manga", "manhwa", "manhua"].includes(req.query.tipe) ? req.query.tipe : "manga",
-      orderby: cleanOrderby(req.query.orderby),
-      genre: cleanSlug(req.params.slug),
-      page: cleanPage(req.params.pagenumber),
-    })
-    .then(mangaListShape)
-));
-
-app.get("/api/genres", wrap(() => scraper.genreList().then((list) => ({
-  status: true,
-  message: "success",
-  list_genre: list,
-}))));
-
-app.get("/api/search", wrap((req) => {
-  const q = safeDecode(String(req.query.q || ""));
-  return scraper.searchManga(q).then((data) => mangaListShape(data));
-}, 0));
-
-app.get("/api/manga/detail/:slug", wrap((req) => scraper.detailManga(cleanSlug(req.params.slug))));
-
-app.get("/api/chapter/:slug", wrap((req) => scraper.chapterDetail(cleanSlug(req.params.slug)), CACHE_CHAPTER));
-
-app.use(express.static(path.join(__dirname, "..", "public"), {
-  setHeaders(res, filePath) {
-    // HTML: revalidasi tiap request; aset hash-less (app.js) dijamin segar via SW VERSION
-    if (filePath.endsWith(".html")) {
-      res.set("Cache-Control", "public, max-age=0, s-maxage=60, stale-while-revalidate=86400");
-      res.set("X-Robots-Tag", "noindex, nofollow"); // situs pribadi: jangan diindeks
-    }
-  },
-}));
-
-app.post("/api/login", (req, res) => {
-  const key = String((req.body && req.body.key) || "");
-  if (key.length !== SITE_KEY.length) return res.status(401).json({ status: false, message: "Kunci salah" });
-  try {
-    if (!crypto.timingSafeEqual(Buffer.from(key), Buffer.from(SITE_KEY))) {
-      return res.status(401).json({ status: false, message: "Kunci salah" });
-    }
-  } catch (_) {
+  if (key !== SITE_KEY) {
     return res.status(401).json({ status: false, message: "Kunci salah" });
   }
-  res.cookie("kmn_auth", AUTH_TOKEN, {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
-    maxAge: 365 * 24 * 3600 * 1000, // buka sekali, ingat 1 tahun
-    path: "/",
-  });
-  res.json({ status: true, message: "Kunci diterima" });
+  next();
 });
 
-app.post("/api/logout", (req, res) => {
-  res.clearCookie("kmn_auth", { path: "/" });
-  res.json({ status: true, message: "Terkunci kembali" });
+app.get("/api/health", (req, res) => {
+  res.json({ status: true, message: "MangaDex Reader aktif", ads: false });
 });
 
-app.get("/api", (req, res) => {
-  res.json({
-    status: true,
-    message: "API komik aktif. Endpoint: /api/manga/page/:n, /api/manga/popular/:n, /api/manhwa/:n, /api/manhua/:n, /api/genres/:slug/:n, /api/genres, /api/search?q=, /api/manga/detail/:slug, /api/chapter/:slug",
-  });
-});
-
-// Express decode param gagal sebelum handler (mis. %ZZ): jawab JSON, bukan HTML
-app.use((err, req, res, next) => {
-  if (err instanceof URIError) {
-    return res.status(400).json({ status: false, message: "Parameter tidak valid" });
+app.post("/api/auth", express.json(), (req, res) => {
+  const key = (req.body && req.body.key) || "";
+  if (key !== SITE_KEY) {
+    return res.status(401).json({ status: false, message: "Kunci salah" });
   }
-  next(err);
+  res.setHeader("Set-Cookie", `site_key=${encodeURIComponent(key)}; Path=/; Max-Age=31536000; SameSite=Lax`);
+  res.json({ status: true, message: "Terbuka" });
 });
 
-if (require.main === module) {
-  app.listen(PORT, () => {
-    console.log(`Server berjalan di http://localhost:${PORT}`);
-  });
-}
+// Daftar komik populer/terbaru
+app.get("/api/home", async (req, res) => {
+  try {
+    const mode = req.query.mode === "latest" ? "latest" : "popular";
+    const cKey = `home:${mode}:${req.query.page || 0}`;
+    const cached = getCache(cKey);
+    if (cached) return res.json({ status: true, data: cached });
 
-module.exports = app;
+    const limit = 20;
+    const offset = Math.max(0, parseInt(req.query.page || "0", 10)) * limit;
+    const params = new URLSearchParams();
+    params.set("limit", String(limit));
+    params.set("offset", String(offset));
+    params.append("includes[]", "cover_art");
+    params.append("includes[]", "author");
+    params.append("contentRating[]", "safe");
+    params.append("contentRating[]", "suggestive");
+    params.append("contentRating[]", "erotica");
+
+    if (mode === "popular") {
+      params.set("order[followedCount]", "desc");
+    } else {
+      params.set("order[latestUploadedChapter]", "desc");
+    }
+
+    const json = await mdFetch(`${MD_API}/manga?${params.toString()}`);
+    const data = (json.data || []).map(shapeManga);
+    setCache(cKey, data);
+    res.json({ status: true, data });
+  } catch (err) {
+    res.status(502).json({ status: false, message: "Gagal mengambil data MangaDex: " + err.message });
+  }
+});
+
+// Daftar genre/tag
+app.get("/api/tags", async (req, res) => {
+  try {
+    const cached = getCache("tags");
+    if (cached) return res.json({ status: true, data: cached });
+
+    const json = await mdFetch(`${MD_API}/manga/tag`);
+    const data = (json.data || []).map((t) => ({
+      id: t.id,
+      name: t.attributes?.name?.en || Object.values(t.attributes?.name || {})[0] || "",
+    }));
+    setCache("tags", data);
+    res.json({ status: true, data });
+  } catch (err) {
+    res.status(502).json({ status: false, message: "Gagal mengambil genre: " + err.message });
+  }
+});
+
+// Pencarian & filter genre
+app.get("/api/search", async (req, res) => {
+  try {
+    const q = (req.query.q || "").trim();
+    const tag = (req.query.tag || "").trim();
+    const lang = (req.query.lang || "").trim(); // id / en / kosong
+    const page = Math.max(0, parseInt(req.query.page || "0", 10));
+    const limit = 20;
+    const offset = page * limit;
+
+    const params = new URLSearchParams();
+    params.set("limit", String(limit));
+    params.set("offset", String(offset));
+    params.append("includes[]", "cover_art");
+    params.append("includes[]", "author");
+    params.append("contentRating[]", "safe");
+    params.append("contentRating[]", "suggestive");
+    params.append("contentRating[]", "erotica");
+
+    if (q) params.set("title", q);
+    if (tag) params.append("includedTags[]", tag);
+    if (lang === "id" || lang === "en") {
+      params.append("availableTranslatedLanguage[]", lang);
+    }
+
+    const json = await mdFetch(`${MD_API}/manga?${params.toString()}`);
+    const data = (json.data || []).map(shapeManga);
+    res.json({ status: true, data, total: json.total || data.length });
+  } catch (err) {
+    res.status(502).json({ status: false, message: "Pencarian gagal: " + err.message });
+  }
+});
+
+// Detail komik
+app.get("/api/manga/:id", async (req, res) => {
+  try {
+    const id = req.params.id;
+    const cKey = `manga:${id}`;
+    const cached = getCache(cKey);
+    if (cached) return res.json({ status: true, data: cached });
+
+    const params = new URLSearchParams();
+    params.append("includes[]", "cover_art");
+    params.append("includes[]", "author");
+    params.append("includes[]", "artist");
+
+    const json = await mdFetch(`${MD_API}/manga/${id}?${params.toString()}`);
+    if (!json.data) return res.status(404).json({ status: false, message: "Komik tidak ditemukan" });
+
+    const data = shapeManga(json.data);
+    setCache(cKey, data);
+    res.json({ status: true, data });
+  } catch (err) {
+    res.status(502).json({ status: false, message: "Gagal mengambil detail: " + err.message });
+  }
+});
+
+// Daftar chapter (id + en)
+app.get("/api/manga/:id/chapters", async (req, res) => {
+  try {
+    const id = req.params.id;
+    const lang = req.query.lang === "en" ? "en" : "id";
+    const cKey = `chapters:${id}:${lang}`;
+    const cached = getCache(cKey);
+    if (cached) return res.json({ status: true, data: cached });
+
+    const params = new URLSearchParams();
+    params.set("limit", "100");
+    params.append("translatedLanguage[]", lang);
+    params.append("includes[]", "scanlation_group");
+    params.set("order[volume]", "desc");
+    params.set("order[chapter]", "desc");
+    params.append("contentRating[]", "safe");
+    params.append("contentRating[]", "suggestive");
+    params.append("contentRating[]", "erotica");
+
+    const json = await mdFetch(`${MD_API}/manga/${id}/feed?${params.toString()}`);
+    const data = (json.data || []).map((ch) => {
+      const grp = (ch.relationships || []).find((r) => r.type === "scanlation_group");
+      return {
+        id: ch.id,
+        chapter: ch.attributes?.chapter || "-",
+        title: ch.attributes?.title || "",
+        pages: ch.attributes?.pages || 0,
+        lang: ch.attributes?.translatedLanguage || lang,
+        group: grp?.attributes?.name || "",
+        publishAt: ch.attributes?.publishAt || "",
+        externalUrl: ch.attributes?.externalUrl || null,
+      };
+    });
+
+    setCache(cKey, data);
+    res.json({ status: true, data });
+  } catch (err) {
+    res.status(502).json({ status: false, message: "Gagal mengambil chapter: " + err.message });
+  }
+});
+
+// Halaman gambar chapter
+app.get("/api/chapter/:id/pages", async (req, res) => {
+  try {
+    const id = req.params.id;
+    const cKey = `pages:${id}`;
+    const cached = getCache(cKey);
+    if (cached) return res.json({ status: true, data: cached });
+
+    const json = await mdFetch(`${MD_API}/at-home/server/${id}`);
+    const baseUrl = json.baseUrl;
+    const hash = json.chapter?.hash;
+    const high = json.chapter?.data || [];
+    const saver = json.chapter?.dataSaver || [];
+
+    if (!baseUrl || !hash || !high.length) {
+      return res.status(404).json({ status: false, message: "Halaman chapter tidak tersedia" });
+    }
+
+    const pages = high.map((file, i) => ({
+      normal: `${baseUrl}/data/${hash}/${file}`,
+      saver: saver[i] ? `${baseUrl}/data-saver/${hash}/${saver[i]}` : null,
+    }));
+
+    setCache(cKey, pages);
+    res.json({ status: true, data: pages });
+  } catch (err) {
+    res.status(502).json({ status: false, message: "Gagal mengambil halaman: " + err.message });
+  }
+});
+
+// Proxy gambar (cover & halaman) agar tembus ISP yang blokir CDN MangaDex
+app.get("/api/img", async (req, res) => {
+  try {
+    const raw = req.query.u;
+    if (!raw) return res.status(400).send("Missing url");
+    const target = new URL(raw);
+    const host = target.hostname.toLowerCase();
+    const allowed = host.endsWith("mangadex.org") || host.endsWith("mangadex.network");
+    if (!allowed) return res.status(403).send("Domain tidak diizinkan");
+
+    const cKey = `img:${raw}`;
+    let buf = getCache(cKey);
+    let ctype = "image/jpeg";
+
+    if (!buf) {
+      const upstream = await fetch(raw, { headers: { "User-Agent": UA, "Referer": "https://mangadex.org/" } });
+      if (!upstream.ok) return res.status(upstream.status).send("Gagal ambil gambar");
+      ctype = upstream.headers.get("content-type") || "image/jpeg";
+      buf = Buffer.from(await upstream.arrayBuffer());
+      setCache(cKey, buf);
+    }
+
+    res.setHeader("Content-Type", ctype);
+    res.setHeader("Cache-Control", "public, max-age=86400");
+    res.send(buf);
+  } catch (err) {
+    res.status(502).send("Gagal proxy gambar");
+  }
+});
+
+// Static frontend
+app.use(express.static(path.join(__dirname, "..", "public")));
+app.get("*", (req, res) => {
+  res.sendFile(path.join(__dirname, "..", "public", "index.html"));
+});
+
+app.listen(PORT, () => {
+  console.log(`Server MangaDex berjalan di port ${PORT}`);
+});
