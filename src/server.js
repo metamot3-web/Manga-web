@@ -226,6 +226,7 @@ app.get("/api/manga/:id/chapters", async (req, res) => {
     params.append("contentRating[]", "erotica");
 
     const json = await mdFetch(MD_API + "/manga/" + id + "/feed?" + params.toString());
+    if (json.data) json.data = json.data.filter((ch) => ch.attributes && !ch.attributes.externalUrl && (ch.attributes.pages || 0) > 0);
     const data = (json.data || []).map((ch) => {
       const grp = (ch.relationships || []).find((r) => r.type === "scanlation_group");
       return {

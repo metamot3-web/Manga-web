@@ -1,4 +1,4 @@
-const CACHE = "manga-reader-v2";
+const CACHE = "manga-reader-v3";
 const ASSETS = ["/", "/index.html", "/style.css", "/app.js", "/manifest.webmanifest", "/icon.svg"];
 
 
