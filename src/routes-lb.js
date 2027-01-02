@@ -75,6 +75,7 @@ router.get("/api/leaderboard", (req, res) => {
 
   for (const u of db.users) {
     const d = dbm.ensureUserData(db, u.id);
+    dbm.resetWeeklyIfNeeded(d);
     const weekly = d.weekStart === ws;
     let value = 0;
     if (type === "read") value = period === "weekly" ? (weekly ? d.readWeekly : 0) : d.readTotal;

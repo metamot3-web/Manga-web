@@ -1065,6 +1065,7 @@ function viewProfile() {
         '<div class="meta">Email: ' + escHtml(currentUser.email || "-") + '</div>' +
         '<div class="meta">Metode login: ' + escHtml(currentUser.provider || "email") + '</div>' +
         streakBlock +
+        '<div class="meta" id="profileStats">Memuat statistik...</div>' +
         '<div class="meta">Favorit tersinkron: ' + getFavs().length + ' - Riwayat: ' + getHist().length + '</div>' +
         '<div class="field" style="margin-top:12px">' +
           '<label class="small" style="color:var(--muted);font-size:12px">Nama tampilan</label>' +
@@ -1089,6 +1090,14 @@ function viewProfile() {
     const msg = document.getElementById("profileMsg");
     const passMsg = document.getElementById("passMsg");
 
+    api("/api/user/stats").then((r) => {
+      const el = document.getElementById("profileStats");
+      if (!el || !r.stats) return;
+      el.textContent = "Elo Catur: " + r.stats.chessElo +
+        " - Menang Catur: " + r.stats.chessWins +
+        " - Reversi: " + r.stats.reversiWins +
+        " - 2048: " + r.stats.best2048;
+    }).catch(() => {});
     document.getElementById("changeAvatarBtn").onclick = () => {
       document.getElementById("avatarInput").click();
     };
