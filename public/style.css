@@ -213,3 +213,19 @@ body.reading-mode .bottom-nav, body.reading-mode .footer { display: none !import
 }
 
 .badge.ext { background: rgba(239,68,68,0.2); color: #ff8a8a; }
+
+.load-more-wrap { display: flex; justify-content: center; margin: 16px 0 8px; }
+.load-more-wrap .btn { min-width: 190px; }
+
+.streak-pill {
+  display: inline-block;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+}
+.streak-yellow { background: #facc15; color: #111; }
+.streak-orange { background: #f97316; color: #111; }
+.streak-red { background: #dc2626; color: #fff; }
+.streak-purple { background: #7e22ce; color: #fff; }
+.streak-black { background: #000; color: #fff; border: 1px solid #444; }

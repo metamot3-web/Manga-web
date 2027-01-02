@@ -308,10 +308,13 @@ app.post("/api/user/data", (req, res) => {
   const db = loadDb();
   const user = getUserFromReq(req, db);
   if (!user) return res.status(401).json({ status: false, message: "Belum login" });
-  const { favs, hist } = req.body || {};
+  const { favs, hist, streak } = req.body || {};
   db.userData[user.id] = {
     favs: Array.isArray(favs) ? favs.slice(0, 200) : [],
-    hist: Array.isArray(hist) ? hist.slice(0, 200) : []
+    hist: Array.isArray(hist) ? hist.slice(0, 200) : [],
+    streak: streak && typeof streak === "object"
+      ? { count: Number(streak.count) || 0, lastReadAt: Number(streak.lastReadAt) || 0 }
+      : null
   };
   saveDb(db);
   res.json({ status: true });
@@ -403,14 +406,24 @@ app.get("/api/home", async (req, res) => {
 
 app.get("/api/tags", async (req, res) => {
   try {
-    const cached = getCache("tags");
+    const cached = getCache("tags2");
     if (cached) return res.json({ status: true, data: cached });
     const json = await mdFetch(MD_API + "/manga/tag");
-    const data = (json.data || []).map((t) => ({
-      id: t.id,
-      name: (t.attributes && t.attributes.name && (t.attributes.name.en || Object.values(t.attributes.name)[0])) || ""
-    }));
-    setCache("tags", data);
+    const groupOrder = { genre: 0, theme: 1, format: 2 };
+    const data = (json.data || [])
+      .filter((t) => t && t.attributes && t.attributes.group !== "content")
+      .map((t) => ({
+        id: t.id,
+        name: (t.attributes.name && (t.attributes.name.en || Object.values(t.attributes.name)[0])) || "",
+        group: t.attributes.group || "other"
+      }))
+      .sort((a, b) => {
+        const ga = groupOrder[a.group] !== undefined ? groupOrder[a.group] : 99;
+        const gb = groupOrder[b.group] !== undefined ? groupOrder[b.group] : 99;
+        if (ga !== gb) return ga - gb;
+        return a.name.localeCompare(b.name);
+      });
+    setCache("tags2", data);
     res.json({ status: true, data });
   } catch (err) {
     res.status(502).json({ status: false, message: "Gagal ambil genre: " + err.message });
@@ -599,6 +612,58 @@ app.get("/api/img", async (req, res) => {
   } catch (err) {
     res.status(502).send("Gagal proxy gambar");
   }
+});
+
+app.patch("/api/auth/profile", (req, res) => {
+  const db = loadDb();
+  const user = getUserFromReq(req, db);
+  if (!user) return res.status(401).json({ status: false, message: "Belum login" });
+  const body = req.body || {};
+  if (typeof body.name === "string" && body.name.trim()) {
+    user.name = body.name.trim().slice(0, 60);
+  }
+  if (typeof body.avatar === "string") {
+    if (body.avatar === "") user.avatar = "";
+    else if (body.avatar.startsWith("data:image/") && body.avatar.length < 200 * 1024) {
+      user.avatar = body.avatar;
+    } else {
+      return res.status(400).json({ status: false, message: "Avatar harus gambar base64 < 200KB" });
+    }
+  }
+  saveDb(db);
+  res.json({ status: true, user: publicUser(user) });
+});
+
+app.post("/api/auth/change-password", (req, res) => {
+  const db = loadDb();
+  const user = getUserFromReq(req, db);
+  if (!user) return res.status(401).json({ status: false, message: "Belum login" });
+  if (user.provider !== "email") return res.status(400).json({ status: false, message: "Akun OAuth tidak bisa ganti password di sini" });
+  const { oldPassword, newPassword } = req.body || {};
+  if (!oldPassword || !newPassword) return res.status(400).json({ status: false, message: "Lengkapi password lama dan baru" });
+  if (newPassword.length < 6) return res.status(400).json({ status: false, message: "Password baru minimal 6 karakter" });
+  if (hashPassword(oldPassword, user.salt) !== user.passwordHash) {
+    return res.status(400).json({ status: false, message: "Password lama salah" });
+  }
+  const newSalt = crypto.randomBytes(16).toString("hex");
+  user.salt = newSalt;
+  user.passwordHash = hashPassword(newPassword, newSalt);
+  saveDb(db);
+  res.json({ status: true });
+});
+
+app.delete("/api/auth/account", (req, res) => {
+  const db = loadDb();
+  const user = getUserFromReq(req, db);
+  if (!user) return res.status(401).json({ status: false, message: "Belum login" });
+  db.users = db.users.filter((u) => u.id !== user.id);
+  delete db.userData[user.id];
+  for (const token of Object.keys(db.sessions)) {
+    if (db.sessions[token].userId === user.id) delete db.sessions[token];
+  }
+  saveDb(db);
+  res.setHeader("Set-Cookie", "session=; Path=/; HttpOnly; Max-Age=0");
+  res.json({ status: true });
 });
 
 app.use(express.static(path.join(__dirname, "..", "public")));

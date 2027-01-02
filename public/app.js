@@ -48,6 +48,64 @@ function getHist() {
   try { return JSON.parse(localStorage.getItem("md_hist") || "[]"); } catch { return []; }
 }
 
+
+const STREAK_KEY = "md_streak";
+const STREAK_DAY_MS = 24 * 60 * 60 * 1000;
+
+function getStreak() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(STREAK_KEY) || "null");
+    if (!raw || typeof raw !== "object") return { count: 0, lastReadAt: 0 };
+    return { count: Number(raw.count) || 0, lastReadAt: Number(raw.lastReadAt) || 0 };
+  } catch {
+    return { count: 0, lastReadAt: 0 };
+  }
+}
+
+function saveStreakObj(st) {
+  const clean = { count: Number(st && st.count) || 0, lastReadAt: Number(st && st.lastReadAt) || 0 };
+  if (clean.count > 0) localStorage.setItem(STREAK_KEY, JSON.stringify(clean));
+  else localStorage.removeItem(STREAK_KEY);
+  pushUserData();
+}
+
+function streakColorClass(count) {
+  if (count > 100) return "streak-black";
+  if (count > 60) return "streak-purple";
+  if (count > 30) return "streak-red";
+  if (count > 10) return "streak-orange";
+  return "streak-yellow";
+}
+
+function streakLabel(count) {
+  if (count <= 0) return "Belum ada streak";
+  return count + " hari beruntun";
+}
+
+function updateStreakOnRead() {
+  const now = Date.now();
+  const st = getStreak();
+  if (!st.count || now - st.lastReadAt > STREAK_DAY_MS) {
+    saveStreakObj({ count: 1, lastReadAt: now });
+    return;
+  }
+  const lastDate = new Date(st.lastReadAt).toDateString();
+  const nowDate = new Date(now).toDateString();
+  if (lastDate !== nowDate) {
+    saveStreakObj({ count: st.count + 1, lastReadAt: now });
+  } else {
+    saveStreakObj({ count: st.count, lastReadAt: now });
+  }
+}
+
+function streakHtml() {
+  const st = getStreak();
+  if (!st.count) return "";
+  const cls = streakColorClass(st.count);
+  return '<span class="streak-pill ' + cls + '">Streak ' + st.count + ' hari</span>';
+}
+
+
 let pushTimer = null;
 function pushUserData() {
   if (!currentUser) return;
@@ -56,7 +114,7 @@ function pushUserData() {
     api("/api/user/data", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ favs: getFavs(), hist: getHist() })
+      body: JSON.stringify({ favs: getFavs(), hist: getHist(), streak: getStreak() })
     }).catch(() => {});
   }, 800);
 }
@@ -87,6 +145,16 @@ function mergeLocalAndServer(serverData) {
 
   localStorage.setItem("md_favs", JSON.stringify(mergedFavs));
   localStorage.setItem("md_hist", JSON.stringify(mergedHist));
+
+  const localStreak = getStreak();
+  const serverStreak = (serverData && serverData.streak) || null;
+  if (serverStreak && typeof serverStreak === "object") {
+    const ss = { count: Number(serverStreak.count) || 0, lastReadAt: Number(serverStreak.lastReadAt) || 0 };
+    if (!localStreak.count || ss.lastReadAt > localStreak.lastReadAt) {
+      if (ss.count > 0) localStorage.setItem(STREAK_KEY, JSON.stringify(ss));
+      else localStorage.removeItem(STREAK_KEY);
+    }
+  }
 }
 
 async function initAuth() {
@@ -117,6 +185,7 @@ function recordHist(item) {
   let hist = getHist().filter((h) => h.chapterUid !== item.chapterUid);
   hist.unshift(Object.assign({}, item, { t: Date.now() }));
   saveHist(hist);
+  updateStreakOnRead();
 }
 
 function getLastRead(mangaId) {
@@ -160,34 +229,75 @@ async function viewHome() {
       '<button class="chip" data-mode="latest">Last Update</button>' +
       '<button class="chip" data-mode="rating">Rating</button>' +
     '</div>' +
-    '<div id="homeGrid" class="grid"><div class="empty">Memuat...</div></div>';
+    '<div id="homeGrid" class="grid"></div>' +
+    '<div id="homeLoadWrap" class="load-more-wrap" style="display:none">' +
+      '<button class="btn secondary" id="loadMoreBtn">Muat Lebih Banyak</button>' +
+    '</div>';
 
   const grid = document.getElementById("homeGrid");
-  const loadMode = async (mode) => {
-    grid.innerHTML = '<div class="empty">Memuat...</div>';
+  const wrap = document.getElementById("homeLoadWrap");
+  const moreBtn = document.getElementById("loadMoreBtn");
+
+  let currentMode = "popular";
+  let page = 0;
+  let loadingMore = false;
+  let done = false;
+
+  const loadMode = async (mode, reset) => {
+    if (loadingMore) return;
+    if (!reset && done) return;
+    loadingMore = true;
+    currentMode = mode;
+    if (reset) {
+      page = 0;
+      done = false;
+      grid.innerHTML = '<div class="empty">Memuat...</div>';
+      wrap.style.display = "none";
+    }
+    moreBtn.disabled = true;
+    moreBtn.textContent = "Memuat...";
     try {
-      const r = await api("/api/home?mode=" + mode);
-      grid.innerHTML = r.data.map(mangaCard).join("") || '<div class="empty">Kosong</div>';
+      const r = await api("/api/home?mode=" + mode + "&page=" + page);
+      const items = r.data || [];
+      if (reset) grid.innerHTML = "";
+      if (!items.length && page === 0) {
+        grid.innerHTML = '<div class="empty">Kosong</div>';
+        done = true;
+      } else {
+        grid.insertAdjacentHTML("beforeend", items.map(mangaCard).join(""));
+        if (items.length < 20) done = true;
+        else page += 1;
+      }
+      moreBtn.disabled = false;
+      moreBtn.textContent = "Muat Lebih Banyak";
+      wrap.style.display = done ? "none" : "flex";
     } catch (e) {
-      grid.innerHTML = '<div class="empty err">' + escHtml(e.message) + '</div>';
+      grid.insertAdjacentHTML("beforeend", '<div class="empty err">' + escHtml(e.message) + '</div>');
+      moreBtn.disabled = false;
+      moreBtn.textContent = "Muat Lebih Banyak";
+    } finally {
+      loadingMore = false;
     }
   };
+
+  moreBtn.onclick = () => loadMode(currentMode, false);
 
   document.querySelectorAll("#homeTabs .chip").forEach((btn) => {
     btn.onclick = () => {
       document.querySelectorAll("#homeTabs .chip").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
-      loadMode(btn.dataset.mode);
+      loadMode(btn.dataset.mode, true);
     };
   });
-  loadMode("popular");
+
+  loadMode("popular", true);
 }
 
 async function viewExplore() {
   loading("Memuat genre...");
   try {
     const tagsRes = await api("/api/tags");
-    const tags = (tagsRes.data || []).slice(0, 45);
+    const tags = tagsRes.data || [];
     appEl.innerHTML =
       '<div class="searchbar">' +
         '<input id="qInput" placeholder="Cari judul komik..." />' +
@@ -202,36 +312,75 @@ async function viewExplore() {
         '<button class="chip active" data-tag="">Semua Genre</button>' +
         tags.map((t) => '<button class="chip" data-tag="' + t.id + '">' + escHtml(t.name) + '</button>').join("") +
       '</div>' +
-      '<div id="exploreResults" class="grid"></div>';
+      '<div id="exploreResults" class="grid"></div>' +
+      '<div id="exploreLoadWrap" class="load-more-wrap" style="display:none">' +
+        '<button class="btn secondary" id="exploreMoreBtn">Muat Lebih Banyak</button>' +
+      '</div>';
 
+    const resEl = document.getElementById("exploreResults");
+    const wrap = document.getElementById("exploreLoadWrap");
+    const moreBtn = document.getElementById("exploreMoreBtn");
     let activeTag = "";
-    const loadSearch = async () => {
-      const q = document.getElementById("qInput").value.trim();
-      const lang = document.getElementById("langSel").value;
-      const resEl = document.getElementById("exploreResults");
-      resEl.innerHTML = '<div class="empty">Mencari...</div>';
+    let page = 0;
+    let loadingMore = false;
+    let done = false;
+
+    const loadSearch = async (reset) => {
+      if (loadingMore) return;
+      if (!reset && done) return;
+      loadingMore = true;
+      if (reset) {
+        page = 0;
+        done = false;
+        resEl.innerHTML = '<div class="empty">Mencari...</div>';
+        wrap.style.display = "none";
+      }
+      moreBtn.disabled = true;
+      moreBtn.textContent = "Memuat...";
       try {
+        const q = document.getElementById("qInput").value.trim();
+        const lang = document.getElementById("langSel").value;
         const r = await api(
           "/api/search?q=" + encodeURIComponent(q) +
           "&tag=" + encodeURIComponent(activeTag) +
-          "&lang=" + encodeURIComponent(lang)
+          "&lang=" + encodeURIComponent(lang) +
+          "&page=" + page
         );
-        resEl.innerHTML = r.data.map(mangaCard).join("") || '<div class="empty">Tidak ada hasil</div>';
+        const items = r.data || [];
+        if (reset) resEl.innerHTML = "";
+        if (!items.length && page === 0) {
+          resEl.innerHTML = '<div class="empty">Tidak ada hasil</div>';
+          done = true;
+        } else {
+          resEl.insertAdjacentHTML("beforeend", items.map(mangaCard).join(""));
+          if (items.length < 20) done = true;
+          else page += 1;
+        }
+        moreBtn.disabled = false;
+        moreBtn.textContent = "Muat Lebih Banyak";
+        wrap.style.display = done ? "none" : "flex";
       } catch (e) {
-        resEl.innerHTML = '<div class="empty err">' + escHtml(e.message) + '</div>';
+        resEl.insertAdjacentHTML("beforeend", '<div class="empty err">' + escHtml(e.message) + '</div>');
+        moreBtn.disabled = false;
+        moreBtn.textContent = "Muat Lebih Banyak";
+      } finally {
+        loadingMore = false;
       }
     };
 
-    document.getElementById("searchBtn").onclick = loadSearch;
+    moreBtn.onclick = () => loadSearch(false);
+
+    document.getElementById("searchBtn").onclick = () => loadSearch(true);
     document.querySelectorAll("#tagChips .chip").forEach((btn) => {
       btn.onclick = () => {
         document.querySelectorAll("#tagChips .chip").forEach((b) => b.classList.remove("active"));
         btn.classList.add("active");
         activeTag = btn.dataset.tag;
-        loadSearch();
+        loadSearch(true);
       };
     });
-    loadSearch();
+
+    loadSearch(true);
   } catch (e) {
     errorBox(e.message);
   }
@@ -486,32 +635,181 @@ function viewLibrary() {
     ).join("") || '<div class="empty">Belum ada riwayat baca.</div>');
 }
 
+function resizeImageToDataUrl(file, maxSize, cb) {
+  const reader = new FileReader();
+  reader.onload = () => {
+    const img = new Image();
+    img.onload = () => {
+      let w = img.width;
+      let h = img.height;
+      if (w > maxSize || h > maxSize) {
+        const ratio = Math.min(maxSize / w, maxSize / h);
+        w = Math.round(w * ratio);
+        h = Math.round(h * ratio);
+      }
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(img, 0, 0, w, h);
+      try {
+        cb(canvas.toDataURL("image/jpeg", 0.82));
+      } catch (e) {
+        cb(reader.result);
+      }
+    };
+    img.onerror = () => cb(null);
+    img.src = reader.result;
+  };
+  reader.onerror = () => cb(null);
+  reader.readAsDataURL(file);
+}
+
 function viewProfile() {
   if (currentUser) {
     const initial = (currentUser.name || currentUser.email || "U").charAt(0).toUpperCase();
     const avatar = currentUser.avatar
       ? '<img src="' + escHtml(currentUser.avatar) + '" alt="Avatar" />'
       : initial;
+    const st = getStreak();
+    const streakBlock = st.count
+      ? '<div class="meta">Streak: ' + streakHtml() + '</div>'
+      : '<div class="meta">Streak: belum ada, baca 1 chapter untuk mulai.</div>';
 
     appEl.innerHTML =
       '<div class="profile-box">' +
         '<h2>Profil</h2>' +
-        '<div class="profile-avatar">' + avatar + '</div>' +
-        '<div class="meta">Nama: ' + escHtml(currentUser.name || "-") + '</div>' +
+        '<div class="profile-avatar" id="avatarPreview">' + avatar + '</div>' +
+        '<input type="file" id="avatarInput" accept="image/*" style="display:none" />' +
+        '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">' +
+          '<button class="btn secondary" id="changeAvatarBtn">Ganti Foto Profil</button>' +
+          (currentUser.avatar ? '<button class="btn secondary" id="removeAvatarBtn">Hapus Foto</button>' : '') +
+        '</div>' +
         '<div class="meta">Email: ' + escHtml(currentUser.email || "-") + '</div>' +
         '<div class="meta">Metode login: ' + escHtml(currentUser.provider || "email") + '</div>' +
+        streakBlock +
         '<div class="meta">Favorit tersinkron: ' + getFavs().length + ' - Riwayat: ' + getHist().length + '</div>' +
-        '<div style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap">' +
+        '<div class="field" style="margin-top:12px">' +
+          '<label class="small" style="color:var(--muted);font-size:12px">Nama tampilan</label>' +
+          '<input id="profileName" value="' + escHtml(currentUser.name || "") + '" placeholder="Nama" />' +
+        '</div>' +
+        '<button class="btn" id="saveNameBtn">Simpan Nama</button>' +
+        '<p id="profileMsg" class="err"></p>' +
+        (currentUser.provider === "email"
+          ? '<div class="auth-sep">Ganti Password</div>' +
+            '<div class="field"><input id="oldPass" type="password" placeholder="Password lama" /></div>' +
+            '<div class="field"><input id="newPass" type="password" placeholder="Password baru (min 6)" /></div>' +
+            '<button class="btn secondary" id="changePassBtn">Simpan Password Baru</button>' +
+            '<p id="passMsg" class="err"></p>'
+          : '<div class="meta" style="margin-top:10px">Akun OAuth (Google/GitHub) tidak memakai password di sini.</div>') +
+        '<div style="margin-top:16px;display:flex;gap:8px;flex-wrap:wrap">' +
           '<button class="btn" onclick="location.hash=\'#library\'">Buka Favorit & Riwayat</button>' +
           '<button class="btn secondary" id="logoutBtn">Keluar</button>' +
+          '<button class="btn secondary" id="deleteAccBtn" style="color:#ff8a8a;border-color:#ff8a8a">Hapus Akun</button>' +
         '</div>' +
       '</div>';
+
+    const msg = document.getElementById("profileMsg");
+    const passMsg = document.getElementById("passMsg");
+
+    document.getElementById("changeAvatarBtn").onclick = () => {
+      document.getElementById("avatarInput").click();
+    };
+
+    document.getElementById("avatarInput").onchange = (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      msg.textContent = "Memproses gambar...";
+      resizeImageToDataUrl(file, 256, async (dataUrl) => {
+        if (!dataUrl) { msg.textContent = "Gagal membaca gambar."; return; }
+        try {
+          const r = await api("/api/auth/profile", {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ avatar: dataUrl })
+          });
+          currentUser = r.user;
+          msg.textContent = "";
+          viewProfile();
+        } catch (err) {
+          msg.textContent = err.message;
+        }
+      });
+    };
+
+    const removeBtn = document.getElementById("removeAvatarBtn");
+    if (removeBtn) {
+      removeBtn.onclick = async () => {
+        try {
+          const r = await api("/api/auth/profile", {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ avatar: "" })
+          });
+          currentUser = r.user;
+          viewProfile();
+        } catch (err) {
+          msg.textContent = err.message;
+        }
+      };
+    }
+
+    document.getElementById("saveNameBtn").onclick = async () => {
+      msg.textContent = "";
+      const name = document.getElementById("profileName").value.trim();
+      if (!name) { msg.textContent = "Nama tidak boleh kosong."; return; }
+      try {
+        const r = await api("/api/auth/profile", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name })
+        });
+        currentUser = r.user;
+        viewProfile();
+      } catch (err) {
+        msg.textContent = err.message;
+      }
+    };
+
+    const changePassBtn = document.getElementById("changePassBtn");
+    if (changePassBtn) {
+      changePassBtn.onclick = async () => {
+        passMsg.textContent = "";
+        const oldPassword = document.getElementById("oldPass").value;
+        const newPassword = document.getElementById("newPass").value;
+        try {
+          await api("/api/auth/change-password", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ oldPassword, newPassword })
+          });
+          passMsg.textContent = "";
+          passMsg.className = "ok";
+          passMsg.textContent = "Password berhasil diganti.";
+        } catch (err) {
+          passMsg.className = "err";
+          passMsg.textContent = err.message;
+        }
+      };
+    }
 
     document.getElementById("logoutBtn").onclick = async () => {
       await api("/api/auth/logout", { method: "POST" }).catch(() => {});
       currentUser = null;
       location.hash = "#profile";
       route();
+    };
+
+    document.getElementById("deleteAccBtn").onclick = async () => {
+      if (!confirm("Yakin ingin menghapus akun ini? Data favorit dan riwayat di server akan hilang.")) return;
+      try {
+        await api("/api/auth/account", { method: "DELETE" });
+        currentUser = null;
+        location.hash = "#home";
+        route();
+      } catch (err) {
+        msg.textContent = err.message;
+      }
     };
     return;
   }
