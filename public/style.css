@@ -333,3 +333,5 @@ body.reading-mode .bottom-nav, body.reading-mode .footer { display: none !import
   color: #0f172a !important;
   text-shadow: 0 0 2px #fff, 0 0 4px #fff, 1px 1px 0 rgba(255,255,255,0.85), -1px -1px 0 rgba(255,255,255,0.85), 1px -1px 0 rgba(255,255,255,0.85), -1px 1px 0 rgba(255,255,255,0.85);
 }
+.chess-cell.piece-w { color:#fff !important; -webkit-text-stroke:1.5px #000; text-shadow:none !important; }
+.chess-cell.piece-b { color:#111 !important; -webkit-text-stroke:1.5px #fff; text-shadow:none !important; }

@@ -1032,6 +1032,16 @@ function resizeImageToDataUrl(file, maxSize, cb) {
   reader.readAsDataURL(file);
 }
 
+function accountMenuHtml() {
+  return '<div style="background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;max-width:460px;margin:0 auto 12px">' +
+    '<h2 style="margin:0 0 10px;font-size:16px">Menu Akun</h2>' +
+    '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
+      '<button class="btn" onclick="location.hash=\'#games\'">Game Lokal</button>' +
+      '<button class="btn secondary" onclick="location.hash=\'#leaderboard\'">Peringkat</button>' +
+    '</div>' +
+  '</div>';
+}
+
 function viewProfile() {
   if (currentUser) {
     const initial = (currentUser.name || currentUser.email || "U").charAt(0).toUpperCase();
@@ -1043,7 +1053,7 @@ function viewProfile() {
       ? '<div class="meta">Streak: ' + streakHtml() + '</div>'
       : '<div class="meta">Streak: belum ada, baca 1 chapter untuk mulai.</div>';
 
-    appEl.innerHTML =
+    appEl.innerHTML = accountMenuHtml() +
       '<div class="profile-box">' +
         '<h2>Profil</h2>' +
         '<div class="profile-avatar" id="avatarPreview">' + avatarHtml + '</div>' +
@@ -1082,7 +1092,6 @@ function viewProfile() {
     document.getElementById("changeAvatarBtn").onclick = () => {
       document.getElementById("avatarInput").click();
     };
-
     document.getElementById("avatarInput").onchange = (e) => {
       const file = e.target.files && e.target.files[0];
       if (!file) return;
@@ -1099,12 +1108,9 @@ function viewProfile() {
           currentUser = r.user;
           updateTopProfile();
           viewProfile();
-        } catch (err) {
-          msg.textContent = err.message;
-        }
+        } catch (err) { msg.textContent = err.message; }
       });
     };
-
     const removeAvatarBtn = document.getElementById("removeAvatarBtn");
     if (removeAvatarBtn) {
       removeAvatarBtn.onclick = async () => {
@@ -1117,12 +1123,9 @@ function viewProfile() {
           currentUser = r.user;
           updateTopProfile();
           viewProfile();
-        } catch (err) {
-          msg.textContent = err.message;
-        }
+        } catch (err) { msg.textContent = err.message; }
       };
     }
-
     document.getElementById("saveNameBtn").onclick = async () => {
       msg.className = "err";
       msg.textContent = "";
@@ -1137,11 +1140,8 @@ function viewProfile() {
         currentUser = r.user;
         updateTopProfile();
         viewProfile();
-      } catch (err) {
-        msg.textContent = err.message;
-      }
+      } catch (err) { msg.textContent = err.message; }
     };
-
     const changePassBtn = document.getElementById("changePassBtn");
     if (changePassBtn) {
       changePassBtn.onclick = async () => {
@@ -1165,16 +1165,14 @@ function viewProfile() {
         }
       };
     }
-
     document.getElementById("logoutBtn").onclick = async () => {
-      readTracker.stop();
+      if (window.readTracker && readTracker.stop) readTracker.stop();
       await api("/api/auth/logout", { method: "POST" }).catch(() => {});
       currentUser = null;
       updateTopProfile();
       location.hash = "#profile";
       route();
     };
-
     document.getElementById("deleteAccBtn").onclick = async () => {
       if (!confirm("Yakin ingin menghapus akun ini? Data favorit dan riwayat di server akan hilang.")) return;
       try {
@@ -1183,14 +1181,12 @@ function viewProfile() {
         updateTopProfile();
         location.hash = "#home";
         route();
-      } catch (err) {
-        msg.textContent = err.message;
-      }
+      } catch (err) { msg.textContent = err.message; }
     };
     return;
   }
 
-  appEl.innerHTML =
+  appEl.innerHTML = accountMenuHtml() +
     '<div class="auth-box">' +
       '<h2>Masuk / Daftar</h2>' +
       '<div class="auth-tabs">' +
@@ -1217,7 +1213,6 @@ function viewProfile() {
     document.getElementById("authSubmit").textContent = m === "login" ? "Masuk" : "Daftar";
     document.getElementById("authMsg").textContent = "";
   };
-
   document.getElementById("tabLogin").onclick = () => setMode("login");
   document.getElementById("tabRegister").onclick = () => setMode("register");
   setMode("login");
@@ -1229,7 +1224,6 @@ function viewProfile() {
     const name = document.getElementById("authName").value.trim();
     const email = document.getElementById("authEmail").value.trim();
     const password = document.getElementById("authPass").value;
-
     try {
       const endpoint = mode === "login" ? "/api/auth/login" : "/api/auth/register";
       const r = await api(endpoint, {
@@ -1243,17 +1237,10 @@ function viewProfile() {
       if (d && d.status) mergeLocalAndServer(d.data);
       location.hash = "#profile";
       route();
-    } catch (e) {
-      msg.textContent = e.message;
-    }
+    } catch (e) { msg.textContent = e.message; }
   };
-
-  document.getElementById("googleBtn").onclick = () => {
-    window.location.href = "/api/auth/google";
-  };
-  document.getElementById("githubBtn").onclick = () => {
-    window.location.href = "/api/auth/github";
-  };
+  document.getElementById("googleBtn").onclick = () => { window.location.href = "/api/auth/google"; };
+  document.getElementById("githubBtn").onclick = () => { window.location.href = "/api/auth/github"; };
 
   const hash = location.hash || "";
   if (hash.includes("err=")) {
@@ -1289,7 +1276,10 @@ function formatLbValue(type, period, val) {
 async function viewLeaderboard() {
   appEl.innerHTML =
     '<div class="lb-box">' +
-      '<h2>Peringkat</h2>' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">' +
+      '<h2 style="margin:0">Peringkat</h2>' +
+      '<button class="btn secondary" onclick="location.hash=\'#profile\'">Kembali ke Profil</button>' +
+    '</div>' +
       '<div class="chips" id="lbPeriodTabs" style="margin-top:0">' +
         '<button class="chip active" data-period="all">All-Time</button>' +
         '<button class="chip" data-period="weekly">Mingguan</button>' +
@@ -1359,7 +1349,10 @@ async function viewLeaderboard() {
 function viewGames() {
   appEl.innerHTML =
     '<div class="games-box">' +
-      '<h2>Game Lokal</h2>' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">' +
+      '<h2 style="margin:0">Game Lokal</h2>' +
+      '<button class="btn secondary" onclick="location.hash=\'#profile\'">Kembali ke Profil</button>' +
+    '</div>' +
       '<p class="meta" style="margin-bottom:12px">Semua game berjalan lokal di browser tanpa API. Login untuk mencatat skor ke Peringkat.</p>' +
       '<div id="gamesMenu" class="game-grid">' +
         '<div class="game-card" data-game="chess">' +

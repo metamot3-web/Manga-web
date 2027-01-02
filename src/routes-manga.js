@@ -27,7 +27,7 @@ function pickDesc(d = {}) { return d.id || d.en || Object.values(d)[0] || ""; }
 function mapOrigin(o) {
   if (o === "ja") return "ja";
   if (o === "ko") return "ko";
-  if (o === "zh" || o === "zh-hk") return "zh";
+  if (o === "zh" || o === "zh-hk" || o === "zh-cn") return "zh";
   if (o === "id") return "id";
   return "other";
 }
@@ -172,7 +172,7 @@ router.get("/api/search", async (req, res) => {
     if (Array.isArray(rawTags)) tagList = rawTags;
     else if (typeof rawTags === "string" && rawTags.trim()) tagList = rawTags.split(",");
     if (req.query.tag) tagList.push(req.query.tag);
-    tagList = Array.from(new Set(tagList.map(s => String(s).trim()).filter(Boolean)));
+    tagList = Array.from(new Set(tagList.map(x => String(x).trim()).filter(Boolean)));
 
     const params = new URLSearchParams();
     params.set("limit", String(limit));
@@ -197,6 +197,7 @@ router.get("/api/search", async (req, res) => {
 
     const mdJson = await mdFetch(MD_API + "/manga?" + params.toString());
     let results = (mdJson.data || []).map(shapeManga);
+
     if (origin) {
       results = results.filter(r => r.origin === origin);
     }
@@ -278,7 +279,7 @@ router.get("/api/search", async (req, res) => {
     if (["ja", "ko", "zh", "id"].includes(origin)) params.append("originalLanguage[]", origin);
 
     const mdJson = await mdFetch(MD_API + "/manga?" + params.toString());
-    const results = (mdJson.data || []).map(shapeManga);
+    let results = (mdJson.data || []).map(shapeManga); if (origin) results = results.filter(r => r.origin === origin);
     const seen = new Set(results.map(r => r.title.toLowerCase().trim()));
 
     if (q && tagList.length === 0) {
