@@ -377,15 +377,18 @@ app.get("/api/health", (req, res) => {
 app.get("/api/home", async (req, res) => {
   try {
     const mode = ["latest", "rating"].includes(req.query.mode) ? req.query.mode : "popular";
-    const page = Math.max(0, parseInt(req.query.page || "0", 10));
-    const cKey = "home:" + mode + ":" + page;
-    const cached = getCache(cKey);
-    if (cached) return res.json({ status: true, data: cached });
-
     const limit = 20;
+    let offset = req.query.offset !== undefined ? Math.max(0, parseInt(req.query.offset || "0", 10)) : null;
+    const random = req.query.random === "1" || req.query.random === "true";
+    if (offset === null) offset = random ? Math.floor(Math.random() * 50) * limit : 0;
+
+    const cKey = "home2:" + mode + ":" + offset + ":" + limit;
+    const cached = getCache(cKey);
+    if (cached) return res.json({ status: true, data: cached.data, nextOffset: cached.nextOffset, total: cached.total });
+
     const params = new URLSearchParams();
     params.set("limit", String(limit));
-    params.set("offset", String(page * limit));
+    params.set("offset", String(offset));
     params.append("includes[]", "cover_art");
     params.append("includes[]", "author");
     params.append("contentRating[]", "safe");
@@ -395,10 +398,19 @@ app.get("/api/home", async (req, res) => {
     else if (mode === "rating") params.set("order[rating]", "desc");
     else params.set("order[latestUploadedChapter]", "desc");
 
-    const json = await mdFetch(MD_API + "/manga?" + params.toString());
-    const data = (json.data || []).map(shapeManga);
-    setCache(cKey, data);
-    res.json({ status: true, data });
+    let json = await mdFetch(MD_API + "/manga?" + params.toString());
+    let items = json.data || [];
+    if (!items.length && offset > 0) {
+      params.set("offset", "0");
+      json = await mdFetch(MD_API + "/manga?" + params.toString());
+      items = json.data || [];
+      offset = 0;
+    }
+    const data = items.map(shapeManga);
+    const total = json.total || data.length;
+    const nextOffset = items.length === limit ? offset + limit : null;
+    setCache(cKey, { data, nextOffset, total });
+    res.json({ status: true, data, nextOffset, total });
   } catch (err) {
     res.status(502).json({ status: false, message: "Gagal ambil data: " + err.message });
   }
@@ -406,10 +418,9 @@ app.get("/api/home", async (req, res) => {
 
 app.get("/api/tags", async (req, res) => {
   try {
-    const cached = getCache("tags2");
+    const cached = getCache("tags3");
     if (cached) return res.json({ status: true, data: cached });
     const json = await mdFetch(MD_API + "/manga/tag");
-    const groupOrder = { genre: 0, theme: 1, format: 2 };
     const data = (json.data || [])
       .filter((t) => t && t.attributes && t.attributes.group !== "content")
       .map((t) => ({
@@ -417,13 +428,9 @@ app.get("/api/tags", async (req, res) => {
         name: (t.attributes.name && (t.attributes.name.en || Object.values(t.attributes.name)[0])) || "",
         group: t.attributes.group || "other"
       }))
-      .sort((a, b) => {
-        const ga = groupOrder[a.group] !== undefined ? groupOrder[a.group] : 99;
-        const gb = groupOrder[b.group] !== undefined ? groupOrder[b.group] : 99;
-        if (ga !== gb) return ga - gb;
-        return a.name.localeCompare(b.name);
-      });
-    setCache("tags2", data);
+      .filter((t) => t.name)
+      .sort((a, b) => a.name.localeCompare(b.name, "en", { sensitivity: "base" }));
+    setCache("tags3", data);
     res.json({ status: true, data });
   } catch (err) {
     res.status(502).json({ status: false, message: "Gagal ambil genre: " + err.message });
@@ -433,10 +440,16 @@ app.get("/api/tags", async (req, res) => {
 app.get("/api/search", async (req, res) => {
   try {
     const q = (req.query.q || "").trim();
-    const tag = (req.query.tag || "").trim();
     const lang = (req.query.lang || "").trim();
     const page = Math.max(0, parseInt(req.query.page || "0", 10));
     const limit = 20;
+
+    let tagList = [];
+    const rawTags = req.query.tags;
+    if (Array.isArray(rawTags)) tagList = rawTags;
+    else if (typeof rawTags === "string" && rawTags.trim()) tagList = rawTags.split(",");
+    if (req.query.tag) tagList.push(req.query.tag);
+    tagList = Array.from(new Set(tagList.map((s) => String(s).trim()).filter(Boolean)));
 
     const params = new URLSearchParams();
     params.set("limit", String(limit));
@@ -447,7 +460,8 @@ app.get("/api/search", async (req, res) => {
     params.append("contentRating[]", "suggestive");
     params.append("contentRating[]", "erotica");
     if (q) params.set("title", q);
-    if (tag) params.append("includedTags[]", tag);
+    for (const t of tagList) params.append("includedTags[]", t);
+    if (tagList.length > 1) params.set("includedTagsMode", "OR");
     if (lang === "id" || lang === "en") params.append("availableTranslatedLanguage[]", lang);
 
     const json = await mdFetch(MD_API + "/manga?" + params.toString());

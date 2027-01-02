@@ -52,6 +52,52 @@ function getHist() {
 const STREAK_KEY = "md_streak";
 const STREAK_DAY_MS = 24 * 60 * 60 * 1000;
 
+
+function updateTopProfile() {
+  const el = document.getElementById("topProfileLink");
+  if (!el) return;
+  if (currentUser) {
+    const initial = (currentUser.name || currentUser.email || "U").charAt(0).toUpperCase();
+    if (currentUser.avatar) {
+      el.innerHTML = '<img class="profile-top-avatar" src="' + escHtml(currentUser.avatar) + '" alt="Profil" />';
+    } else {
+      el.innerHTML = '<span class="profile-top-initial">' + escHtml(initial) + '</span>';
+    }
+  } else {
+    el.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-7 8-7s8 3 8 7"/></svg>';
+  }
+}
+
+function resizeImageToDataUrl(file, maxSize, cb) {
+  const reader = new FileReader();
+  reader.onload = () => {
+    const img = new Image();
+    img.onload = () => {
+      let w = img.width;
+      let h = img.height;
+      if (w > maxSize || h > maxSize) {
+        const ratio = Math.min(maxSize / w, maxSize / h);
+        w = Math.round(w * ratio);
+        h = Math.round(h * ratio);
+      }
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(img, 0, 0, w, h);
+      try {
+        cb(canvas.toDataURL("image/jpeg", 0.82));
+      } catch (e) {
+        cb(reader.result);
+      }
+    };
+    img.onerror = () => cb(null);
+    img.src = reader.result;
+  };
+  reader.onerror = () => cb(null);
+  reader.readAsDataURL(file);
+}
+
 function getStreak() {
   try {
     const raw = JSON.parse(localStorage.getItem(STREAK_KEY) || "null");
@@ -171,6 +217,7 @@ async function initAuth() {
   } catch {
     currentUser = null;
   }
+  updateTopProfile();
 }
 
 function toggleFav(manga) {
@@ -239,38 +286,42 @@ async function viewHome() {
   const moreBtn = document.getElementById("loadMoreBtn");
 
   let currentMode = "popular";
-  let page = 0;
+  let nextOffset = null;
   let loadingMore = false;
-  let done = false;
 
   const loadMode = async (mode, reset) => {
     if (loadingMore) return;
-    if (!reset && done) return;
     loadingMore = true;
     currentMode = mode;
     if (reset) {
-      page = 0;
-      done = false;
+      nextOffset = null;
       grid.innerHTML = '<div class="empty">Memuat...</div>';
       wrap.style.display = "none";
     }
     moreBtn.disabled = true;
     moreBtn.textContent = "Memuat...";
     try {
-      const r = await api("/api/home?mode=" + mode + "&page=" + page);
+      let url = "/api/home?mode=" + encodeURIComponent(mode);
+      if (reset) url += "&random=1";
+      else if (nextOffset !== null) url += "&offset=" + nextOffset;
+      const r = await api(url);
       const items = r.data || [];
       if (reset) grid.innerHTML = "";
-      if (!items.length && page === 0) {
+      if (!items.length && reset) {
         grid.innerHTML = '<div class="empty">Kosong</div>';
-        done = true;
+        wrap.style.display = "none";
       } else {
         grid.insertAdjacentHTML("beforeend", items.map(mangaCard).join(""));
-        if (items.length < 20) done = true;
-        else page += 1;
+        if (r.nextOffset === null || r.nextOffset === undefined || items.length < 20) {
+          nextOffset = null;
+          wrap.style.display = "none";
+        } else {
+          nextOffset = r.nextOffset;
+          wrap.style.display = "flex";
+        }
       }
       moreBtn.disabled = false;
       moreBtn.textContent = "Muat Lebih Banyak";
-      wrap.style.display = done ? "none" : "flex";
     } catch (e) {
       grid.insertAdjacentHTML("beforeend", '<div class="empty err">' + escHtml(e.message) + '</div>');
       moreBtn.disabled = false;
@@ -297,7 +348,9 @@ async function viewExplore() {
   loading("Memuat genre...");
   try {
     const tagsRes = await api("/api/tags");
-    const tags = tagsRes.data || [];
+    const tags = (tagsRes.data || []).slice().sort((a, b) => a.name.localeCompare(b.name, "en", { sensitivity: "base" }));
+    const selected = new Set();
+
     appEl.innerHTML =
       '<div class="searchbar">' +
         '<input id="qInput" placeholder="Cari judul komik..." />' +
@@ -308,9 +361,9 @@ async function viewExplore() {
         '</select>' +
         '<button class="btn" id="searchBtn">Cari</button>' +
       '</div>' +
-      '<div class="chips" id="tagChips">' +
-        '<button class="chip active" data-tag="">Semua Genre</button>' +
-        tags.map((t) => '<button class="chip" data-tag="' + t.id + '">' + escHtml(t.name) + '</button>').join("") +
+      '<div class="genre-bar">' +
+        '<button class="btn secondary" id="genreBtn">Pilih Genre</button>' +
+        '<span id="genreInfo" class="small" style="color:var(--muted);font-size:12px"></span>' +
       '</div>' +
       '<div id="exploreResults" class="grid"></div>' +
       '<div id="exploreLoadWrap" class="load-more-wrap" style="display:none">' +
@@ -320,10 +373,26 @@ async function viewExplore() {
     const resEl = document.getElementById("exploreResults");
     const wrap = document.getElementById("exploreLoadWrap");
     const moreBtn = document.getElementById("exploreMoreBtn");
-    let activeTag = "";
+    const genreBtn = document.getElementById("genreBtn");
+    const genreInfo = document.getElementById("genreInfo");
+
     let page = 0;
     let loadingMore = false;
     let done = false;
+
+    const updateGenreUi = () => {
+      genreBtn.textContent = selected.size ? "Genre (" + selected.size + " dipilih)" : "Pilih Genre";
+      if (!selected.size) {
+        genreInfo.textContent = "Belum ada genre dipilih";
+      } else {
+        const names = [];
+        for (const id of selected) {
+          const t = tags.find((x) => x.id === id);
+          if (t) names.push(t.name);
+        }
+        genreInfo.textContent = names.slice(0, 4).join(", ") + (names.length > 4 ? " +" + (names.length - 4) : "");
+      }
+    };
 
     const loadSearch = async (reset) => {
       if (loadingMore) return;
@@ -340,25 +409,29 @@ async function viewExplore() {
       try {
         const q = document.getElementById("qInput").value.trim();
         const lang = document.getElementById("langSel").value;
-        const r = await api(
-          "/api/search?q=" + encodeURIComponent(q) +
-          "&tag=" + encodeURIComponent(activeTag) +
+        let url = "/api/search?q=" + encodeURIComponent(q) +
           "&lang=" + encodeURIComponent(lang) +
-          "&page=" + page
-        );
+          "&page=" + page;
+        if (selected.size) url += "&tags=" + encodeURIComponent(Array.from(selected).join(","));
+        const r = await api(url);
         const items = r.data || [];
         if (reset) resEl.innerHTML = "";
         if (!items.length && page === 0) {
           resEl.innerHTML = '<div class="empty">Tidak ada hasil</div>';
           done = true;
+          wrap.style.display = "none";
         } else {
           resEl.insertAdjacentHTML("beforeend", items.map(mangaCard).join(""));
-          if (items.length < 20) done = true;
-          else page += 1;
+          if (items.length < 20) {
+            done = true;
+            wrap.style.display = "none";
+          } else {
+            page += 1;
+            wrap.style.display = "flex";
+          }
         }
         moreBtn.disabled = false;
         moreBtn.textContent = "Muat Lebih Banyak";
-        wrap.style.display = done ? "none" : "flex";
       } catch (e) {
         resEl.insertAdjacentHTML("beforeend", '<div class="empty err">' + escHtml(e.message) + '</div>');
         moreBtn.disabled = false;
@@ -368,18 +441,67 @@ async function viewExplore() {
       }
     };
 
-    moreBtn.onclick = () => loadSearch(false);
+    const openGenreModal = () => {
+      const old = document.getElementById("genreModal");
+      if (old) old.remove();
+      const box = document.createElement("div");
+      box.id = "genreModal";
+      box.className = "modal-backdrop";
+      box.onclick = (e) => { if (e.target === box) box.remove(); };
 
-    document.getElementById("searchBtn").onclick = () => loadSearch(true);
-    document.querySelectorAll("#tagChips .chip").forEach((btn) => {
-      btn.onclick = () => {
-        document.querySelectorAll("#tagChips .chip").forEach((b) => b.classList.remove("active"));
-        btn.classList.add("active");
-        activeTag = btn.dataset.tag;
+      const rows = tags.map((t) =>
+        '<label class="genre-row">' +
+          '<input type="checkbox" value="' + t.id + '" ' + (selected.has(t.id) ? "checked" : "") + ' />' +
+          '<span>' + escHtml(t.name) + '</span>' +
+        '</label>'
+      ).join("");
+
+      box.innerHTML =
+        '<div class="modal-sheet" onclick="event.stopPropagation()">' +
+          '<div class="modal-head">' +
+            '<h3>Pilih Genre (A-Z)</h3>' +
+            '<button class="modal-close" id="genreClose">Tutup</button>' +
+          '</div>' +
+          '<div class="field" style="margin-bottom:10px">' +
+            '<input id="genreFilter" placeholder="Cari genre..." />' +
+          '</div>' +
+          '<div id="genreList" class="genre-list">' + rows + '</div>' +
+          '<div class="genre-actions">' +
+            '<button class="btn secondary" id="genreReset">Reset</button>' +
+            '<button class="btn" id="genreApply">Terapkan</button>' +
+          '</div>' +
+        '</div>';
+
+      document.body.appendChild(box);
+
+      const listEl = box.querySelector("#genreList");
+      box.querySelector("#genreClose").onclick = () => box.remove();
+      box.querySelector("#genreFilter").oninput = (e) => {
+        const q = e.target.value.toLowerCase().trim();
+        listEl.querySelectorAll(".genre-row").forEach((row) => {
+          const name = row.textContent.toLowerCase();
+          row.style.display = !q || name.includes(q) ? "flex" : "none";
+        });
+      };
+      box.querySelector("#genreReset").onclick = () => {
+        box.querySelectorAll('input[type="checkbox"]').forEach((c) => { c.checked = false; });
+      };
+      box.querySelector("#genreApply").onclick = () => {
+        selected.clear();
+        box.querySelectorAll('input[type="checkbox"]').forEach((c) => {
+          if (c.checked) selected.add(c.value);
+        });
+        box.remove();
+        updateGenreUi();
         loadSearch(true);
       };
-    });
+    };
 
+    genreBtn.onclick = openGenreModal;
+    document.getElementById("searchBtn").onclick = () => loadSearch(true);
+    document.getElementById("langSel").onchange = () => loadSearch(true);
+
+    updateGenreUi();
     loadSearch(true);
   } catch (e) {
     errorBox(e.message);
@@ -754,6 +876,49 @@ function viewProfile() {
       };
     }
 
+    document.getElementById("changeAvatarBtn").onclick = () => {
+      document.getElementById("avatarInput").click();
+    };
+
+    document.getElementById("avatarInput").onchange = (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      msg.textContent = "Memproses gambar...";
+      resizeImageToDataUrl(file, 256, async (dataUrl) => {
+        if (!dataUrl) { msg.textContent = "Gagal membaca gambar."; return; }
+        try {
+          const r = await api("/api/auth/profile", {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ avatar: dataUrl })
+          });
+          currentUser = r.user;
+          updateTopProfile();
+          viewProfile();
+        } catch (err) {
+          msg.textContent = err.message;
+        }
+      });
+    };
+
+    const removeAvatarBtn = document.getElementById("removeAvatarBtn");
+    if (removeAvatarBtn) {
+      removeAvatarBtn.onclick = async () => {
+        try {
+          const r = await api("/api/auth/profile", {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ avatar: "" })
+          });
+          currentUser = r.user;
+          updateTopProfile();
+          viewProfile();
+        } catch (err) {
+          msg.textContent = err.message;
+        }
+      };
+    }
+
     document.getElementById("saveNameBtn").onclick = async () => {
       msg.textContent = "";
       const name = document.getElementById("profileName").value.trim();
@@ -796,6 +961,7 @@ function viewProfile() {
     document.getElementById("logoutBtn").onclick = async () => {
       await api("/api/auth/logout", { method: "POST" }).catch(() => {});
       currentUser = null;
+      updateTopProfile();
       location.hash = "#profile";
       route();
     };
@@ -861,6 +1027,7 @@ function viewProfile() {
         body: JSON.stringify({ name, email, password })
       });
       currentUser = r.user;
+      updateTopProfile();
       const d = await api("/api/user/data").catch(() => null);
       if (d && d.status) mergeLocalAndServer(d.data);
       location.hash = "#profile";

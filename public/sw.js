@@ -1,4 +1,4 @@
-const CACHE = "manga-reader-v15";
+const CACHE = "manga-reader-v17";
 const ASSETS = ["/", "/index.html", "/style.css", "/app.js", "/manifest.webmanifest", "/icon.svg"];
 
 self.addEventListener("install", (e) => {
