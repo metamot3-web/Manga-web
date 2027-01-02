@@ -324,15 +324,7 @@ window.openChapter = function (chapterUid, mangaId, lang, extUrl) {
 
 async function viewHome() {
   appEl.innerHTML =
-    '<div class="chips" id="homeOriginTabs" style="margin-top:0">' +
-      '<button class="chip active" data-origin="">Semua</button>' +
-      '<button class="chip" data-origin="ja">' + flagSvg("ja") + '<span>Manga</span></button>' +
-      '<button class="chip" data-origin="ko">' + flagSvg("ko") + '<span>Manhwa</span></button>' +
-      '<button class="chip" data-origin="zh">' + flagSvg("zh") + '<span>Manhua</span></button>' +
-      '<button class="chip" data-origin="id">' + flagSvg("id") + '<span>Indonesia</span></button>' +
-      '<button class="chip" id="homeAdultChip" data-adult="0">18+</button>' +
-    '</div>' +
-    '<div class="chips" id="homeTabs">' +
+    '<div class="chips" id="homeTabs" style="margin-top:0">' +
       '<button class="chip active" data-mode="popular">Populer</button>' +
       '<button class="chip" data-mode="latest">Last Update</button>' +
       '<button class="chip" data-mode="rating">Rating</button>' +
@@ -345,11 +337,8 @@ async function viewHome() {
   const grid = document.getElementById("homeGrid");
   const wrap = document.getElementById("homeLoadWrap");
   const moreBtn = document.getElementById("loadMoreBtn");
-  const adultChip = document.getElementById("homeAdultChip");
 
   let currentMode = "popular";
-  let currentOrigin = "";
-  let adult = false;
   let nextOffset = null;
   let loadingMore = false;
 
@@ -365,8 +354,6 @@ async function viewHome() {
     moreBtn.textContent = "Memuat...";
     try {
       let url = "/api/home?mode=" + encodeURIComponent(currentMode);
-      if (currentOrigin) url += "&origin=" + encodeURIComponent(currentOrigin);
-      if (adult) url += "&adult=1";
       if (reset) url += "&random=1";
       else if (nextOffset !== null) url += "&offset=" + nextOffset;
       const r = await api(url);
@@ -408,22 +395,6 @@ async function viewHome() {
     };
   });
 
-  document.querySelectorAll("#homeOriginTabs .chip[data-origin]").forEach((btn) => {
-    btn.onclick = () => {
-      document.querySelectorAll("#homeOriginTabs .chip[data-origin]").forEach((b) => b.classList.remove("active"));
-      btn.classList.add("active");
-      currentOrigin = btn.dataset.origin || "";
-      loadHome(true);
-    };
-  });
-
-  adultChip.onclick = () => {
-    adult = !adult;
-    adultChip.classList.toggle("active", adult);
-    adultChip.dataset.adult = adult ? "1" : "0";
-    loadHome(true);
-  };
-
   loadHome(true);
 }
 
@@ -435,6 +406,16 @@ async function viewExplore() {
       a.name.localeCompare(b.name, "en", { sensitivity: "base" })
     );
     const selected = new Set();
+    let currentOrigin = "";
+
+    const originItems = [
+      { val: "", label: "Semua Negara", svg: '<svg viewBox="0 0 24 24" width="14" height="10" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 010 18M12 3a14 14 0 000 18"/></svg>' },
+      { val: "ja", label: "Manga (JP)", svg: flagSvg("ja") },
+      { val: "ko", label: "Manhwa (KR)", svg: flagSvg("ko") },
+      { val: "zh", label: "Manhua (CN)", svg: flagSvg("zh") },
+      { val: "id", label: "Komik (ID)", svg: flagSvg("id") },
+      { val: "other", label: "Lainnya", svg: '<svg viewBox="0 0 24 24" width="14" height="10" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/></svg>' }
+    ];
 
     appEl.innerHTML =
       '<div class="searchbar">' +
@@ -444,16 +425,10 @@ async function viewExplore() {
           '<option value="id">Indonesia</option>' +
           '<option value="en">English</option>' +
         '</select>' +
-        '<select id="originSel">' +
-          '<option value="">Semua Tipe</option>' +
-          '<option value="ja">Manga</option>' +
-          '<option value="ko">Manhwa</option>' +
-          '<option value="zh">Manhua</option>' +
-          '<option value="id">Indonesia</option>' +
-        '</select>' +
         '<button class="btn" id="searchBtn">Cari</button>' +
       '</div>' +
       '<div class="genre-bar">' +
+        '<button class="btn secondary" id="originBtn">' + originItems[0].svg + ' <span>Semua Negara</span></button>' +
         '<button class="btn secondary" id="genreBtn">Pilih Genre</button>' +
         '<button class="btn secondary" id="adultToggle" data-adult="0">18+</button>' +
         '<span id="genreInfo" class="small" style="color:var(--muted);font-size:12px"></span>' +
@@ -469,11 +444,52 @@ async function viewExplore() {
     const genreBtn = document.getElementById("genreBtn");
     const genreInfo = document.getElementById("genreInfo");
     const adultToggle = document.getElementById("adultToggle");
+    const originBtn = document.getElementById("originBtn");
 
     let page = 0;
     let loadingMore = false;
     let done = false;
     let adult = false;
+
+    const updateOriginUi = () => {
+      const found = originItems.find((it) => it.val === currentOrigin) || originItems[0];
+      originBtn.innerHTML = found.svg + ' <span>' + escHtml(found.label) + '</span>';
+    };
+
+    const openOriginModal = () => {
+      const old = document.getElementById("originModal");
+      if (old) old.remove();
+      const box = document.createElement("div");
+      box.id = "originModal";
+      box.className = "modal-backdrop";
+      box.onclick = (e) => { if (e.target === box) box.remove(); };
+
+      box.innerHTML =
+        '<div class="modal-sheet" onclick="event.stopPropagation()">' +
+          '<div class="modal-head">' +
+            '<h3>Pilih Negara / Tipe</h3>' +
+            '<button class="modal-close" id="originClose">Tutup</button>' +
+          '</div>' +
+          '<div class="genre-list">' +
+            originItems.map((it) =>
+              '<div class="genre-row" data-val="' + it.val + '">' +
+                it.svg + '<span>' + escHtml(it.label) + '</span>' +
+              '</div>'
+            ).join("") +
+          '</div>' +
+        '</div>';
+
+      document.body.appendChild(box);
+      box.querySelector("#originClose").onclick = () => box.remove();
+      box.querySelectorAll(".genre-row").forEach((row) => {
+        row.onclick = () => {
+          currentOrigin = row.dataset.val || "";
+          updateOriginUi();
+          box.remove();
+          loadSearch(true);
+        };
+      });
+    };
 
     const updateGenreUi = () => {
       genreBtn.textContent = selected.size ? "Genre (" + selected.size + " dipilih)" : "Pilih Genre";
@@ -505,11 +521,10 @@ async function viewExplore() {
       try {
         const q = document.getElementById("qInput").value.trim();
         const lang = document.getElementById("langSel").value;
-        const origin = document.getElementById("originSel").value;
         let url =
           "/api/search?q=" + encodeURIComponent(q) +
           "&lang=" + encodeURIComponent(lang) +
-          "&origin=" + encodeURIComponent(origin) +
+          "&origin=" + encodeURIComponent(currentOrigin) +
           "&page=" + page;
         if (adult) url += "&adult=1";
         if (selected.size) url += "&tags=" + encodeURIComponent(Array.from(selected).join(","));
@@ -575,7 +590,6 @@ async function viewExplore() {
         '</div>';
 
       document.body.appendChild(box);
-
       const listEl = box.querySelector("#genreList");
       box.querySelector("#genreClose").onclick = () => box.remove();
       box.querySelector("#genreFilter").oninput = (e) => {
@@ -599,20 +613,19 @@ async function viewExplore() {
       };
     };
 
+    originBtn.onclick = openOriginModal;
     genreBtn.onclick = openGenreModal;
     document.getElementById("searchBtn").onclick = () => loadSearch(true);
     document.getElementById("langSel").onchange = () => loadSearch(true);
-    document.getElementById("originSel").onchange = () => loadSearch(true);
-
     adultToggle.onclick = () => {
       adult = !adult;
       adultToggle.classList.toggle("active", adult);
       adultToggle.dataset.adult = adult ? "1" : "0";
       loadSearch(true);
     };
-
     moreBtn.onclick = () => loadSearch(false);
 
+    updateOriginUi();
     updateGenreUi();
     loadSearch(true);
   } catch (e) {

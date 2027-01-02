@@ -187,17 +187,25 @@ router.get("/api/search", async (req, res) => {
     for (const t of tagList) params.append("includedTags[]", t);
     if (tagList.length > 1) params.set("includedTagsMode", "OR");
     if (lang === "id" || lang === "en") params.append("availableTranslatedLanguage[]", lang);
-    if (["ja", "ko", "zh", "id"].includes(origin)) params.append("originalLanguage[]", origin);
+    if (origin === "zh") {
+      params.append("originalLanguage[]", "zh");
+      params.append("originalLanguage[]", "zh-hk");
+    } else if (["ja", "ko", "id"].includes(origin)) {
+      params.append("originalLanguage[]", origin);
+    }
 
     const mdJson = await mdFetch(MD_API + "/manga?" + params.toString());
-    const results = (mdJson.data || []).map(shapeManga);
+    let results = (mdJson.data || []).map(shapeManga);
+    if (origin) {
+      results = results.filter(r => r.origin === origin);
+    }
     const seen = new Set(results.map(r => r.title.toLowerCase().trim()));
 
     if (q && tagList.length === 0) {
       try {
         const ck = await comick.search(q, page + 1, 20);
         for (const item of ck) {
-          if (origin && origin !== "other" && item.origin !== origin) continue;
+          if (origin && item.origin !== origin) continue;
           const key = item.title.toLowerCase().trim();
           if (seen.has(key)) continue;
           seen.add(key);

@@ -333,7 +333,7 @@
   }
 
   // ============ CATUR (lokal, bidak huruf, tanpa emoji) ============
-  function startChess(mount) {
+function startChess(mount) {
     const INIT = [
       ["bR","bN","bB","bQ","bK","bB","bN","bR"],
       ["bP","bP","bP","bP","bP","bP","bP","bP"],
@@ -350,6 +350,8 @@
     let finished = false;
     let mode = "bot";
     let botLevel = 1;
+    let playerCol = Math.random() < 0.5 ? "w" : "b";
+    let botCol = playerCol === "w" ? "b" : "w";
 
     const BOT_ELO = [800, 1200, 1600];
     const BOT_LABEL = ["Mudah (800)", "Sedang (1200)", "Sulit (1600)"];
@@ -432,50 +434,37 @@
       return out;
     }
 
-    function cloneBoard(brd) {
-      return brd.map(r => r.slice());
-    }
-
+    function cloneBoard(brd) { return brd.map(r => r.slice()); }
     function findKing(brd, col) {
-      for (let r = 0; r < 8; r++) {
-        for (let c = 0; c < 8; c++) {
-          if (brd[r][c] === col + "K") return [r, c];
-        }
-      }
+      for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) if (brd[r][c] === col + "K") return [r, c];
       return null;
     }
-
     function isAttacked(brd, r, c, byCol) {
       for (let rr = 0; rr < 8; rr++) {
         for (let cc = 0; cc < 8; cc++) {
           const p = brd[rr][cc];
           if (!p || colorOf(p) !== byCol) continue;
-          const moves = getMoves(rr, cc, brd);
-          if (moves.some(([mr, mc]) => mr === r && mc === c)) return true;
+          if (getMoves(rr, cc, brd).some(([mr, mc]) => mr === r && mc === c)) return true;
         }
       }
       return false;
     }
-
     function inCheck(brd, col) {
       const k = findKing(brd, col);
       if (!k) return false;
       return isAttacked(brd, k[0], k[1], col === "w" ? "b" : "w");
     }
-
     function safeMovesFrom(r, c, brd) {
       const p = brd[r][c];
       if (!p) return [];
       const col = colorOf(p);
-      const raw = getMoves(r, c, brd);
-      return raw.filter(([tr, tc]) => {
+      return getMoves(r, c, brd).filter(([tr, tc]) => {
         const nb = cloneBoard(brd);
         nb[tr][tc] = nb[r][c];
         nb[r][c] = "";
         return !inCheck(nb, col);
       });
     }
-
     function allLegalMoves(brd, col) {
       const out = [];
       for (let r = 0; r < 8; r++) {
@@ -487,43 +476,49 @@
       return out;
     }
 
-    function pieceLabel(p) {
+    function pieceSolid(p) {
       const t = typeOf(p);
-      if (!t) return "";
-      return colorOf(p) === "w" ? t : t.toLowerCase();
+      return { K: "♚", Q: "♛", R: "♜", B: "♝", N: "♞", P: "♟" }[t] || "";
     }
 
     function render() {
+      const flipped = mode === "bot" && playerCol === "b";
       boardEl.innerHTML = "";
-      for (let r = 0; r < 8; r++) {
-        for (let c = 0; c < 8; c++) {
+      for (let dr = 0; dr < 8; dr++) {
+        for (let dc = 0; dc < 8; dc++) {
+          const r = flipped ? 7 - dr : dr;
+          const c = flipped ? 7 - dc : dc;
           const cell = document.createElement("div");
-          const light = (r + c) % 2 === 0;
-          cell.className = "chess-cell " + (light ? "light" : "dark");
+          cell.className = "chess-cell " + ((r + c) % 2 === 0 ? "light" : "dark");
           const p = board[r][c];
           if (p) {
-            cell.textContent = pieceLabel(p);
-            cell.style.color = colorOf(p) === "w" ? "#ffffff" : "#0f172a";
-            cell.style.textShadow = colorOf(p) === "w" ? "0 0 3px #000, 0 0 2px #000" : "0 0 2px rgba(255,255,255,0.6)";
+            cell.textContent = pieceSolid(p);
+            cell.classList.add(colorOf(p) === "w" ? "piece-w" : "piece-b");
           }
-          if (selected && selected[0] === r && selected[1] === c) {
-            cell.classList.add("sel");
-          }
+          if (selected && selected[0] === r && selected[1] === c) cell.classList.add("sel");
           cell.onclick = () => onCellClick(r, c);
           boardEl.appendChild(cell);
         }
       }
-      infoEl.textContent = "Giliran: " + (turn === "w" ? "Putih" : "Hitam") + (mode === "bot" ? " (Bot " + BOT_LABEL[botLevel] + ")" : " (2 Pemain)");
+      const youLabel = mode === "bot" ? (playerCol === "w" ? "Putih" : "Hitam") : "";
+      infoEl.textContent =
+        (mode === "bot" ? "Kamu: " + youLabel + " - " : "") +
+        "Giliran: " + (turn === "w" ? "Putih" : "Hitam") +
+        (mode === "bot" ? " (Bot " + BOT_LABEL[botLevel] + ")" : " (2 Pemain)");
     }
 
-    function finishGame(resultText, resultForWhite, resultForBlack) {
+    function finishGame(winnerCol, reason) {
       finished = true;
+      let resultText = "";
+      if (!winnerCol) {
+        resultText = "Remis (" + reason + ").";
+      } else {
+        resultText = "Skakmat! " + (winnerCol === "w" ? "Putih" : "Hitam") + " menang.";
+      }
       msgEl.textContent = resultText;
       if (mode === "bot") {
-        const playerCol = "w";
         let result = "draw";
-        if (resultForWhite === "win") result = "win";
-        else if (resultForBlack === "win") result = "lose";
+        if (winnerCol) result = winnerCol === playerCol ? "win" : "lose";
         if (result !== "draw") {
           submitGameResult({
             game: "chess",
@@ -544,19 +539,15 @@
       const opp = turn === "w" ? "b" : "w";
       const legalOpp = allLegalMoves(board, opp);
       if (!legalOpp.length) {
-        if (inCheck(board, opp)) {
-          if (turn === "w") finishGame("Skakmat! Putih menang.", "win", "lose");
-          else finishGame("Skakmat! Hitam menang.", "lose", "win");
-        } else {
-          finishGame("Remis (stalemate).", "draw", "draw");
-        }
+        if (inCheck(board, opp)) finishGame(turn, "skakmat");
+        else finishGame(null, "stalemate");
         render();
         return;
       }
       turn = opp;
       render();
-      if (mode === "bot" && turn === "b" && !finished) {
-        setTimeout(botMoveChess, 300);
+      if (mode === "bot" && turn === botCol && !finished) {
+        setTimeout(botMoveChess, 350);
       }
     }
 
@@ -564,14 +555,12 @@
       const p = board[fr][fc];
       board[tr][tc] = p;
       board[fr][fc] = "";
-      if (typeOf(p) === "P" && (tr === 0 || tr === 7)) {
-        board[tr][tc] = colorOf(p) + "Q";
-      }
+      if (typeOf(p) === "P" && (tr === 0 || tr === 7)) board[tr][tc] = colorOf(p) + "Q";
     }
 
     function onCellClick(r, c) {
       if (finished) return;
-      if (mode === "bot" && turn !== "w") return;
+      if (mode === "bot" && turn !== playerCol) return;
       const p = board[r][c];
       if (selected) {
         const [sr, sc] = selected;
@@ -583,85 +572,75 @@
           return;
         }
       }
-      if (p && colorOf(p) === turn) {
-        selected = [r, c];
-      } else {
-        selected = null;
-      }
+      selected = p && colorOf(p) === turn ? [r, c] : null;
       render();
     }
 
-    function scoreBoardForBlack() {
+    function evalBoard(brd) {
       const val = { P: 1, N: 3, B: 3, R: 5, Q: 9, K: 100 };
       let sc = 0;
       for (let r = 0; r < 8; r++) {
         for (let c = 0; c < 8; c++) {
-          const p = board[r][c];
+          const p = brd[r][c];
           if (!p) continue;
           const v = val[typeOf(p)] || 0;
-          sc += colorOf(p) === "b" ? v : -v;
+          sc += colorOf(p) === botCol ? v : -v;
         }
       }
       return sc;
     }
 
+    function minimax(brd, curTurn, d) {
+      if (d === 0) return evalBoard(brd);
+      const ms = allLegalMoves(brd, curTurn);
+      if (!ms.length) return evalBoard(brd);
+      let best = curTurn === botCol ? -9999 : 9999;
+      for (const mv of ms) {
+        const nb = cloneBoard(brd);
+        nb[mv.to[0]][mv.to[1]] = nb[mv.from[0]][mv.from[1]];
+        nb[mv.from[0]][mv.from[1]] = "";
+        const sc = minimax(nb, curTurn === "w" ? "b" : "w", d - 1);
+        if (curTurn === botCol) best = Math.max(best, sc);
+        else best = Math.min(best, sc);
+      }
+      return best;
+    }
+
     function botMoveChess() {
       if (finished) return;
-      const moves = allLegalMoves(board, "b");
+      const moves = allLegalMoves(board, botCol);
       if (!moves.length) { afterMove(); return; }
       const depth = botLevel === 0 ? 1 : (botLevel === 1 ? 2 : 3);
-
-      function evalBoard(brd) {
-        const val = { P: 1, N: 3, B: 3, R: 5, Q: 9, K: 100 };
-        let sc = 0;
-        for (let r = 0; r < 8; r++) {
-          for (let c = 0; c < 8; c++) {
-            const p = brd[r][c];
-            if (!p) continue;
-            const v = val[typeOf(p)] || 0;
-            sc += colorOf(p) === "b" ? v : -v;
-          }
-        }
-        return sc;
-      }
-
-      function minimax(brd, curTurn, d) {
-        if (d === 0) return evalBoard(brd);
-        const ms = allLegalMoves(brd, curTurn);
-        if (!ms.length) return evalBoard(brd);
-        let best = curTurn === "b" ? -9999 : 9999;
-        for (const mv of ms) {
-          const nb = cloneBoard(brd);
-          nb[mv.to[0]][mv.to[1]] = nb[mv.from[0]][mv.from[1]];
-          nb[mv.from[0]][mv.from[1]] = "";
-          const sc = minimax(nb, curTurn === "b" ? "w" : "b", d - 1);
-          if (curTurn === "b") best = Math.max(best, sc);
-          else best = Math.min(best, sc);
-        }
-        return best;
-      }
-
       let chosen = moves[0];
       let bestScore = -9999;
       for (const mv of moves) {
         const nb = cloneBoard(board);
         nb[mv.to[0]][mv.to[1]] = nb[mv.from[0]][mv.from[1]];
         nb[mv.from[0]][mv.from[1]] = "";
-        const sc = minimax(nb, "w", depth - 1) + (Math.random() * 0.1);
+        const sc = minimax(nb, playerCol, depth - 1) + Math.random() * 0.1;
         if (sc > bestScore) { bestScore = sc; chosen = mv; }
       }
       makeMove(chosen.from[0], chosen.from[1], chosen.to[0], chosen.to[1]);
       afterMove();
     }
 
-    document.getElementById("chessReset").onclick = () => {
+    function resetChess() {
       board = INIT.map(r => r.slice());
       turn = "w";
       selected = null;
       finished = false;
       msgEl.textContent = "";
+      if (mode === "bot") {
+        playerCol = Math.random() < 0.5 ? "w" : "b";
+        botCol = playerCol === "w" ? "b" : "w";
+      }
       render();
-    };
+      if (mode === "bot" && turn === botCol) {
+        setTimeout(botMoveChess, 350);
+      }
+    }
+
+    document.getElementById("chessReset").onclick = resetChess;
 
     document.querySelectorAll("#chessMode .chip").forEach((btn) => {
       btn.onclick = () => {
@@ -669,7 +648,7 @@
         btn.classList.add("active");
         mode = btn.dataset.mode;
         levelWrap.style.display = mode === "bot" ? "flex" : "none";
-        document.getElementById("chessReset").click();
+        resetChess();
       };
     });
 
@@ -678,11 +657,11 @@
         document.querySelectorAll("#chessLevel .chip").forEach((b) => b.classList.remove("active"));
         btn.classList.add("active");
         botLevel = Number(btn.dataset.level) || 0;
-        document.getElementById("chessReset").click();
+        resetChess();
       };
     });
 
-    render();
+    resetChess();
   }
 
   window.startGame = function (game, mount) {
