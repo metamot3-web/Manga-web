@@ -212,7 +212,7 @@ body.reading-mode .bottom-nav, body.reading-mode .footer { display: none !import
 
 .bottom-nav {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 50;
-  display: grid; grid-template-columns: repeat(6, 1fr);
+  display: grid; grid-template-columns: repeat(5, 1fr);
   background: rgba(17,24,35,0.97); border-top: 1px solid var(--line);
   padding: 5px 2px calc(5px + env(safe-area-inset-bottom));
 }

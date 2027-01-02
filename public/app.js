@@ -7,7 +7,14 @@ function imgProxy(url) {
 }
 
 async function api(path, options) {
-  const res = await fetch(path, options || {});
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 8000);
+  let res;
+  try {
+    res = await fetch(path, Object.assign({}, options || {}, { signal: ctrl.signal }));
+  } finally {
+    clearTimeout(timer);
+  }
   const text = await res.text();
   let json;
   try {
