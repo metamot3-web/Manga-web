@@ -212,7 +212,7 @@ body.reading-mode .bottom-nav, body.reading-mode .footer { display: none !import
 
 .bottom-nav {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 50;
-  display: grid; grid-template-columns: repeat(5, 1fr);
+  display: grid; grid-template-columns: repeat(4, 1fr);
   background: rgba(17,24,35,0.97); border-top: 1px solid var(--line);
   padding: 5px 2px calc(5px + env(safe-area-inset-bottom));
 }
@@ -319,4 +319,17 @@ body.reading-mode .bottom-nav, body.reading-mode .footer { display: none !import
 .piece-b {
   color: #0f172a;
   text-shadow: 0 0 2px #fff, 0 0 4px #fff, 1px 1px 0 rgba(255,255,255,0.8), -1px -1px 0 rgba(255,255,255,0.8), 1px -1px 0 rgba(255,255,255,0.8), -1px 1px 0 rgba(255,255,255,0.8);
+}
+
+.flag-emoji { font-size: 15px; line-height: 1; display: inline-block; vertical-align: middle; }
+.origin-badge .flag-emoji { font-size: 13px; }
+.chip .flag-emoji { font-size: 13px; }
+
+.chess-cell.piece-w, .chess-cell.piece-w.light, .chess-cell.piece-w.dark {
+  color: #ffffff !important;
+  text-shadow: 0 0 2px #000, 0 0 4px #000, 1px 1px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000;
+}
+.chess-cell.piece-b, .chess-cell.piece-b.light, .chess-cell.piece-b.dark {
+  color: #0f172a !important;
+  text-shadow: 0 0 2px #fff, 0 0 4px #fff, 1px 1px 0 rgba(255,255,255,0.85), -1px -1px 0 rgba(255,255,255,0.85), 1px -1px 0 rgba(255,255,255,0.85), -1px 1px 0 rgba(255,255,255,0.85);
 }

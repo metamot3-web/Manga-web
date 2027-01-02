@@ -1417,9 +1417,8 @@ function viewGames() {
 function updateBottomNav() {
   const hash = location.hash || "#home";
   const active = hash.includes("explore") ? "explore"
-    : hash.includes("games") || hash.includes("leaderboard") ? "games"
     : hash.includes("library") ? "library"
-    : hash.includes("profile") || hash.includes("login") ? "profile"
+    : hash.includes("profile") || hash.includes("login") || hash.includes("games") || hash.includes("leaderboard") ? "profile"
     : "home";
   document.querySelectorAll(".bottom-nav a").forEach((a) => {
     a.classList.toggle("active", a.dataset.nav === active);

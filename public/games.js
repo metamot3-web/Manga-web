@@ -478,7 +478,7 @@ function startChess(mount) {
 
     function pieceSolid(p) {
       const t = typeOf(p);
-      return { K: "♚", Q: "♛", R: "♜", B: "♝", N: "♞", P: "♟" }[t] || "";
+      return { K: "♚\uFE0E", Q: "♛\uFE0E", R: "♜\uFE0E", B: "♝\uFE0E", N: "♞\uFE0E", P: "♟\uFE0E" }[t] || "";
     }
 
     function render() {
@@ -493,7 +493,9 @@ function startChess(mount) {
           const p = board[r][c];
           if (p) {
             cell.textContent = pieceSolid(p);
-            cell.classList.add(colorOf(p) === "w" ? "piece-w" : "piece-b");
+            const isWhite = colorOf(p) === "w";
+            cell.classList.add(isWhite ? "piece-w" : "piece-b");
+            cell.style.color = isWhite ? "#ffffff" : "#0f172a";
           }
           if (selected && selected[0] === r && selected[1] === c) cell.classList.add("sel");
           cell.onclick = () => onCellClick(r, c);

@@ -162,7 +162,7 @@ router.get("/api/search", async (req, res) => {
   try {
     const q = (req.query.q || "").trim();
     const lang = (req.query.lang || "").trim();
-    const origin = req.query.origin || "";
+    const origin = (req.query.origin || "").trim();
     const adult = req.query.adult === "1";
     const page = Math.max(0, parseInt(req.query.page || "0", 10));
     const limit = 20;
@@ -187,6 +187,7 @@ router.get("/api/search", async (req, res) => {
     for (const t of tagList) params.append("includedTags[]", t);
     if (tagList.length > 1) params.set("includedTagsMode", "OR");
     if (lang === "id" || lang === "en") params.append("availableTranslatedLanguage[]", lang);
+
     if (origin === "zh") {
       params.append("originalLanguage[]", "zh");
       params.append("originalLanguage[]", "zh-hk");
@@ -213,7 +214,8 @@ router.get("/api/search", async (req, res) => {
         }
       } catch {}
     }
-    res.json({ status: true, data: results, total: results.length });
+
+    res.json({ status: true, data: results, total: results.length, origin });
   } catch (e) {
     res.status(502).json({ status: false, message: "Pencarian gagal: " + e.message });
   }
