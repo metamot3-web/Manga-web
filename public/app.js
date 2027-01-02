@@ -1400,3 +1400,52 @@ function viewGames() {
     };
   });
 }
+
+function updateBottomNav() {
+  const hash = location.hash || "#home";
+  const active = hash.includes("explore") ? "explore"
+    : hash.includes("games") || hash.includes("leaderboard") ? "games"
+    : hash.includes("library") ? "library"
+    : hash.includes("profile") || hash.includes("login") ? "profile"
+    : "home";
+  document.querySelectorAll(".bottom-nav a").forEach((a) => {
+    a.classList.toggle("active", a.dataset.nav === active);
+  });
+}
+
+async function route() {
+  if (window.readTracker && readTracker.stop) readTracker.stop();
+  if (window.stopCurrentGame) window.stopCurrentGame();
+  document.body.classList.remove("reading-mode");
+  updateBottomNav();
+
+  const hash = location.hash || "#home";
+  const parts = hash.slice(1).split("?");
+  const pathPart = parts[0];
+  const params = new URLSearchParams(parts[1] || "");
+
+  if (pathPart === "" || pathPart === "home") return viewHome();
+  if (pathPart === "explore") return viewExplore();
+  if (pathPart === "games") return viewGames();
+  if (pathPart === "library") return viewLibrary();
+  if (pathPart === "leaderboard") return viewLeaderboard();
+  if (pathPart === "profile" || pathPart === "login") return viewProfile();
+  if (pathPart.indexOf("manga/") === 0) return viewManga(decodeURIComponent(pathPart.split("/")[1]));
+  if (pathPart.indexOf("read/") === 0) {
+    return viewReader(decodeURIComponent(pathPart.split("/")[1]), params);
+  }
+
+  location.hash = "#home";
+}
+
+window.addEventListener("hashchange", route);
+window.addEventListener("load", () => {
+  route();
+  initAuth().then(() => {
+    updateTopProfile();
+    if ((location.hash || "#home") !== "#home") route();
+  }).catch(() => {});
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("/sw.js").catch(() => {});
+  }
+});
